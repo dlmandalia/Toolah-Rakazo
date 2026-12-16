@@ -53,7 +53,7 @@ const PRICE: (&str, i64, &[&str]) = (
 );
 type Tab = (&'static str, i64, &'static [&'static str]);
 type Row = Vec<Value>;
-fn read(sheet: &mut impl Sheet, id: &str, title: &str, range: &str) -> Result<Row> {
+pub(super) fn read(sheet: &mut impl Sheet, id: &str, title: &str, range: &str) -> Result<Row> {
     let address = format!("'{}'!{range}", title.replace('\'', "''"));
     let result=sheet.call("get_spreadsheet_range",json!({"spreadsheet_id":id,"sheet_name":title,"range":address,"value_render_option":"UNFORMATTED_VALUE"}))?;
     let returned = result["range"].as_str().and_then(|range| range.rsplit_once('!'));
@@ -61,7 +61,7 @@ fn read(sheet: &mut impl Sheet, id: &str, title: &str, range: &str) -> Result<Ro
         "Sheet readback did not address {title}");
     Ok(result["values"][0].as_array().cloned().unwrap_or_default())
 }
-fn update(gid: i64, index: i64, row: &Row) -> Value {
+pub(super) fn update(gid: i64, index: i64, row: &Row) -> Value {
     let values = row
         .iter()
         .map(|v| {
@@ -851,6 +851,7 @@ pub fn configure_production(root: &Path) -> Result<()> {
     }
     fs::write(root.join("production-parties.json"), serde_json::to_vec(&aliases)?)?;
     fs::write(root.join("production-operators.json"), serde_json::to_vec(&operators)?)?;
+    crate::guha_sheet::configure(root, &mut sheet, id, &operators)?;
     println!("Live Sheet verified. {} party aliases and {} authorized booking numbers loaded.",aliases.len(),operators.len());
     Ok(())
 }

@@ -1,5 +1,7 @@
 #[path = "../../postgres.rs"]
 mod postgres;
+#[path = "live_store.rs"]
+mod live_store;
 use super::{packing, pdf, planner, workbook};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
@@ -72,8 +74,15 @@ struct Config {
     senders: Vec<String>,
     storage: PathBuf,
     template: PathBuf,
+    #[serde(default)]
+    production: bool,
 }
-#[derive(Deserialize)]
+impl Config {
+    fn book(&self) -> &'static str {
+        if self.production { "Bullion Booking" } else { BOOK }
+    }
+}
+#[derive(Deserialize, Serialize)]
 pub struct Event {
     chat: String,
     sender: String,
@@ -219,12 +228,18 @@ fn open_bookings(mut lots: Value, allocations: &[planner::Allocation]) -> Result
     );
     Ok(lots)
 }
-fn bookings(run: &str, purity: Option<&str>) -> Result<BTreeMap<String, Value>> {
-    ensure!(
-        run.starts_with("guha-whatsapp-")
-            && run.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-        "invalid local trial ID"
-    );
+fn bookings(config: &Config, purity: Option<&str>) -> Result<BTreeMap<String, Value>> {
+    let book = config.book();
+    let run = &config.run;
+    let scoped = |alias: &str| {
+        if config.production {
+            format!("starts_with({alias}.message->>'native_trial', 'production-{run}-')")
+        } else {
+            format!("{alias}.message->>'native_trial'='{run}'")
+        }
+    };
+    let b_scope = scoped("b");
+    let v_scope = scoped("v");
     let sql = if let Some(purity) = purity {
         ensure!(matches!(purity, "999" | "995"), "invalid Gold purity");
         format!(
@@ -236,11 +251,11 @@ fn bookings(run: &str, purity: Option<&str>) -> Result<BTreeMap<String, Value>> 
             FROM booking_results b JOIN ledger_membership m USING(platform,event_key)
             LEFT JOIN LATERAL (
               SELECT v.outcome FROM booking_results v JOIN ledger_membership x USING(platform,event_key)
-              WHERE v.platform=b.platform AND x.book=m.book AND v.message->>'native_trial'='{run}'
+              WHERE v.platform=b.platform AND x.book=m.book AND {v_scope}
                 AND v.outcome->>'original_event_id'=b.source_id AND v.outcome->>'status'='gold_fixed'
               ORDER BY x.seq DESC LIMIT 1
             ) f ON true
-            WHERE b.platform IN ('Orca','OpenBot','Rakazo') AND m.book='{BOOK}' AND b.message->>'native_trial'='{run}'
+            WHERE b.platform IN ('Orca','OpenBot','Rakazo') AND m.book='{book}' AND {b_scope}
               AND b.outcome->>'status'='gold_booked' AND b.outcome#>>'{{pricing,purity}}'='{purity}'
           ), priced AS (
             SELECT platform,json_agg(json_build_object(
@@ -267,12 +282,12 @@ fn bookings(run: &str, purity: Option<&str>) -> Result<BTreeMap<String, Value>> 
           FROM booking_results b JOIN ledger_membership m USING(platform,event_key)
           LEFT JOIN LATERAL (
             SELECT v.outcome FROM booking_results v JOIN ledger_membership x USING(platform,event_key)
-            WHERE v.platform=b.platform AND v.message->>'native_trial'='{run}'
+            WHERE v.platform=b.platform AND {v_scope}
               AND v.outcome->>'original_event_id'=b.source_id
               AND v.outcome->>'status' IN ('trial_void','trial_modify','demo_fixed')
             ORDER BY x.seq DESC LIMIT 1
           ) ch ON true
-          WHERE b.platform IN ('Orca','OpenBot','Rakazo') AND m.book='{BOOK}' AND b.message->>'native_trial'='{run}'
+          WHERE b.platform IN ('Orca','OpenBot','Rakazo') AND m.book='{book}' AND {b_scope}
             AND b.outcome->>'status'='demo_booked' AND ch.outcome->>'status' IS DISTINCT FROM 'trial_void'
         ), rate_lots AS (
           SELECT l.*, part.start, part.qty, part.rate
@@ -343,7 +358,7 @@ fn delivery_balance(s: &State, c: &Config, party: Option<&str>) -> Result<BTreeM
     let mut replies = BTreeMap::new();
     for platform in PLATFORMS {
         let rows: Vec<Value> = postgres(include_str!("../../report.sql"), &[
-            ("book",BOOK), ("platform",platform), ("run",&c.run), ("day",""), ("end",&date),
+            ("book",c.book()), ("platform",platform), ("run",if c.production { "" } else { &c.run }), ("day",""), ("end",&date),
             ("through",""), ("metal",""), ("party",""),
         ])?;
         let mut totals = BTreeMap::<(String, &str), (&str, Decimal)>::new();
@@ -514,7 +529,7 @@ fn process(
         let party_key = planner::party(party);
         let folder = c.storage.join("files").join(&e.id);
         fs::create_dir_all(&folder)?;
-        let ledger = bookings(&c.run, purity)?;
+        let ledger = bookings(c, purity)?;
         let mut exported = Vec::new();
         for p in PLATFORMS {
             let plan = s
@@ -554,7 +569,7 @@ fn process(
             .iter()
             .any(|p| !folder.join(format!("{p}.xlsx")).exists())
         {
-            let ledger = bookings(&c.run, purity)?;
+            let ledger = bookings(c, purity)?;
             for p in PLATFORMS {
                 open_bookings(ledger[p].clone(), &s.platforms[p].requests)?;
             }
@@ -776,7 +791,7 @@ fn process(
         let mut ledger = if release {
             BTreeMap::new()
         } else {
-            bookings(&c.run, purity)?
+            bookings(c, purity)?
         };
         for p in PLATFORMS {
             let mut removed = None;
@@ -866,7 +881,7 @@ fn process(
                 "there are no unreserved bars. Send the next packing list"
             );
             let mut plan = planner::plan(serde_json::from_value(json!({
-                "platform":p,"book":BOOK,"side":"sale","manifest":manifest,
+                "platform":p,"book":c.book(),"side":"sale","manifest":manifest,
                 "bookings":open_bookings(ledger.remove(p).context("missing verified platform booking rows")?,prior)?,"unavailable_bars":used,"requests":requests
             }))?)?;
             let a = &mut plan.requests[0];
@@ -958,6 +973,13 @@ pub fn handle(path: &Path, e: Event) -> Result<BTreeMap<String, String>> {
         "invalid trial event ID"
     );
     fs::create_dir_all(&c.storage)?;
+    if c.production {
+        ensure!(c.run.len() == 12 && c.run.bytes().all(|b| b.is_ascii_hexdigit()),
+                "invalid production installation identity");
+        return live_store::handle(&c, e);
+    }
+    ensure!(c.run.starts_with("guha-whatsapp-")
+        && c.run.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "invalid trial ID");
     let mut db = Connection::open(c.storage.join("trial.db"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS state(run TEXT PRIMARY KEY,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS replies(run TEXT,id TEXT,reply TEXT NOT NULL,PRIMARY KEY(run,id));")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -976,10 +998,26 @@ pub fn handle(path: &Path, e: Event) -> Result<BTreeMap<String, String>> {
             r.get::<_, String>(0)
         })
         .optional()?;
-    let mut state: State = old
+    let state: State = old
         .map(|s| serde_json::from_str(&s))
         .transpose()?
         .unwrap_or_default();
+    let (replies, changed) = evaluate(&c, &e, state)?;
+    if let Some(changed) = changed {
+        tx.execute(
+            "INSERT INTO state VALUES(?,?) ON CONFLICT(run) DO UPDATE SET state=excluded.state",
+            params![c.run, serde_json::to_string(&changed)?],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO replies VALUES(?,?,?)",
+        params![c.run, e.id, serde_json::to_string(&replies)?],
+    )?;
+    tx.commit()?;
+    Ok(replies)
+}
+
+fn evaluate(c: &Config, e: &Event, mut state: State) -> Result<(BTreeMap<String,String>, Option<State>)> {
     let report = e.pdf.is_none().then(|| DELIVERY_BALANCE.captures(e.text.trim())).flatten();
     let result = (|| -> Result<_> {
         ensure!(
@@ -1061,15 +1099,7 @@ pub fn handle(path: &Path, e: Event) -> Result<BTreeMap<String, String>> {
         }
     })();
     let replies = match result {
-        Ok(result) => {
-            if report.is_none() {
-                tx.execute(
-                    "INSERT INTO state VALUES(?,?) ON CONFLICT(run) DO UPDATE SET state=excluded.state",
-                    params![c.run, serde_json::to_string(&state)?],
-                )?;
-            }
-            result
-        }
+        Ok(replies) => return Ok((replies, report.is_none().then_some(state))),
         Err(error) => {
             let detail = error.to_string();
             let (heading, status, guidance) = if e.pdf.is_some() {
@@ -1139,12 +1169,7 @@ pub fn handle(path: &Path, e: Event) -> Result<BTreeMap<String, String>> {
             result
         }
     };
-    tx.execute(
-        "INSERT INTO replies VALUES(?,?,?)",
-        params![c.run, e.id, serde_json::to_string(&replies)?],
-    )?;
-    tx.commit()?;
-    Ok(replies)
+    Ok((replies, None))
 }
 
 #[cfg(test)]
@@ -1174,6 +1199,7 @@ mod tests {
             s.platforms.insert(p.into(), plan);
         }
         let c = Config {
+            production: false,
             run: "guha-whatsapp-test".into(),
             chat: "group".into(),
             senders: vec!["owner".into()],
@@ -1209,14 +1235,18 @@ mod tests {
             None,
             None,
         )?;
-        assert_eq!(carried["_resolved_Orca"], "wa-group-question1");
+        for platform in PLATFORMS {
+            assert_eq!(carried[&format!("_resolved_{platform}")], "wa-group-question1");
+        }
         let combined = event(
             "fix",
             "question2",
             "Combine previous shortfall with today's shortfall and fix at 160000/kg.",
         );
         let fixed = process(&mut s, &c, &combined, None, None)?;
-        assert_eq!(fixed["_resolved_Orca"], "wa-group-question2");
+        for platform in PLATFORMS {
+            assert_eq!(fixed[&format!("_resolved_{platform}")], "wa-group-question2");
+        }
         for plan in s.platforms.values() {
             let [first, second] = plan.requests.as_slice() else {
                 panic!("expected two separate deliveries")

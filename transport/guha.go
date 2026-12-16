@@ -22,6 +22,7 @@ import (
 )
 
 type guhaTrial struct {
+	Production  bool
 	Chat        string
 	Senders     []string
 	LinuxBinary string
@@ -46,7 +47,7 @@ func openGuha(path, chat string) (*guhaTrial, error) {
 		return nil, err
 	}
 	deliveryChat, jidErr := types.ParseJID(config.Chat)
-	if jidErr != nil || deliveryChat.Server != types.GroupServer || chat == "" || len(config.Senders) == 0 || !filepath.IsAbs(config.Storage) || !filepath.IsAbs(config.Outbox) || !filepath.IsAbs(config.LinuxBinary) || !filepath.IsAbs(config.LinuxConfig) {
+	if jidErr != nil || deliveryChat.Server != types.GroupServer || (chat == "" && !config.Production) || len(config.Senders) == 0 || !filepath.IsAbs(config.Storage) || !filepath.IsAbs(config.Outbox) || !filepath.IsAbs(config.LinuxBinary) || !filepath.IsAbs(config.LinuxConfig) {
 		return nil, fmt.Errorf("invalid owner-scoped Guha trial configuration")
 	}
 	return &config, nil

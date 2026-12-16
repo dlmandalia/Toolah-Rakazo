@@ -1,30 +1,29 @@
-# Toolah-Rakazo production
+# Toolah Rakazo production
 
-This branch installs the live booking service for a dedicated WhatsApp number. It handles supported booking, price-fixing and report requests. It keeps the source-code Modifier and the other specialist workflows on the beta branch.
+Rakazo provisions five independent profiles for this installation. Sugriva handles booking, pricing and reports. Guha allocates verified packing-list stock against existing bookings and sends the allocation workbook. File Processing reads PDFs and sends structured evidence for review. Nala drafts business rules. Open Modifier directly in Rakazo for software changes and approvals.
 
-## Start from this URL
+## Give this GitHub URL to Antigravity
 
-If Antigravity receives just this branch URL, install the live booking service on the destination host. Use the matching **v0.1.0** Windows or Linux release from this private repository and verify the archive against its SHA-256 sidecar. Extract it into a separate production folder. Use a number reserved for live bookings. If it was used for beta, stop the beta listener on that number before linking it live, and use a different number for subsequent beta tests. Keep the beta package, session store and database separate.
+Use the latest stable release archive for Windows x64 or Linux x64. Verify its SHA-256 sidecar and unpack it in a new application directory. Install Python 3.10 or newer and use the existing authorized Codex Google Drive connection. Reuse the production PostgreSQL service profile when one already exists. Use Docker for an isolated database on new hosts without native PostgreSQL. Windows Docker builds use Ubuntu WSL 2. Install Poppler and Tesseract on Linux or in Ubuntu WSL 2 on Windows.
 
-1. Get the owner's production Google Sheet URL. Reuse the server's authorized Codex Google Drive connection with edit access to that Sheet. Complete its first-time authorization only if needed.
-2. Start the live service and open its WhatsApp QR in a visible console. Ask the owner to scan it from the dedicated bot number under Linked Devices. The service accepts direct and group conversations after this scan. There is no trial group or enrollment message.
+### Upgrading an existing server
 
-For installation use Python 3.10 or newer, an authorized Codex CLI with its Google Drive app, and PostgreSQL. A running Docker engine provides a private per-installation database. On Windows that Docker engine runs in Ubuntu WSL 2. If native PostgreSQL is already available, create a new database and restricted login for production, then set up a libpq service and pass `--pg-service`. Reuse existing host approvals and OS prerequisites wherever possible. Do this on the server rather than asking the owner to manually install components.
+1. Identify the current application's runtime directory from its launcher or scheduled task. It contains `server.json`, the WhatsApp session directory, and the local queue. Record the current application directory and supervisor settings for rollback. Back up PostgreSQL and the runtime. Keep the current Sheet, runtime folder, database service profile, and Windows user account.
+2. Run `python install.py provision-agents --root "EXISTING_RUNTIME"` once from the new package while the old service is stopped. Reuse the host-local Rakazo login already saved for this runtime. When authorizing an existing Rakazo account, pass `--rakazo-login "HOST_LOCAL_PRIVATE_LOGIN_JSON"` with a file already approved on that server. Keep the file private. The installer can provision a managed local Rakazo deployment when the host does not already have one. Authorize the platform's model if no approved account/model is available.
+3. Run `python install.py install --root "EXISTING_RUNTIME"` to apply the additive database schema and initialize any missing managed tabs. Edit only the launcher's application path to point to the new release. Run `python install.py start --root "EXISTING_RUNTIME"` under the current service account, and `python install.py verify --root "EXISTING_RUNTIME"` once the workers are running. Keep the old installation and its profile available for rollback. A valid existing linked device is reused.
 
-```text
-python install.py up --sheet-url "OWNER_SUPPLIED_LIVE_GOOGLE_SHEET_URL"
-```
+### First installation
 
-The default runtime data directory ends in `-Live`. Use the same root for restarts with `python install.py start`. Run the console or host supervisor under the same account that can access the Google connection and WhatsApp device state. Preserve that data root on restart. The launcher supervises failed workers. After the first scan, arrange host-level auto-start under the same authorized account if the host allows it. The Google connection and WhatsApp link can require reauthorization when credentials expire.
+Supply the writable production Sheet URL. Run `python install.py provision-agents --root "LIVE_RUNTIME" --sheet-url "SHEET_URL"` and then `python install.py up --root "LIVE_RUNTIME"`. On a host with native PostgreSQL, supply its dedicated `--pg-service` when initializing the runtime. Scan the WhatsApp QR on the dedicated bot phone once. Configure host startup under that same Windows user or Linux service account.
 
-## Live booking access
+Modifier runs in Rakazo's native chat. Give that profile a separate development checkout and Rust toolchain in its Rakazo computer when enabling edits. Keep live runtime files and credentials out of that computer. Review and approve changes in the native chat, then make a separate deployment decision.
 
-The installer initializes the managed Booking activity, Booking balances and Booking pricing tabs. It also reads the **Booking parties** tab from the supplied Sheet. Use column A for the trading alias, B for the exact ledger party name, and C for an authorized booking operator's international WhatsApp number. Add an operator on an otherwise blank alias row if they may book for multiple parties. Keep that Sheet editable only by trusted administrators. On a fresh Sheet this tab starts empty. Populate party names and operator numbers as business data before accepting bookings, then restart to load them. Do not copy synthetic trades into the Sheet.
+## Business access and delivery
 
-Registered senders can send real booking messages directly or from a group containing the bot. The service keeps conversation history, quotes and report access scoped to the original sender and chat. An unregistered number receives an access message. The service asks for missing information without recording a trade. This build uses the Rust booking path and runs independently of the platform's beta AI agents. It does not enable the beta source-modification or specialist routes.
+The **Booking parties** tab lists the trading alias, canonical ledger party, and authorized international WhatsApp number. Save those numbers as text. An operator can be added on a row with both party columns blank. Use the existing operator registry when upgrading.
 
-Check startup and PostgreSQL wiring with `python install.py verify`. It does not create a booking. Do not send acceptance or demo bookings through this production installation. Run any acceptance workflow in the separate beta release.
+The **Delivery access** tab lists the exact business WhatsApp group JID and the operator phone numbers allowed to allocate stock. Each phone must already be registered in **Booking parties**. Put the same delivery group JID on each operator's row. On the server, `python install.py list-groups --root "LIVE_RUNTIME"` lists the linked device's group names and IDs while the live listener is stopped. Use the owner's established delivery group. Restart the service after registry edits. Until a delivery group is configured, the booking listener stays active and Guha can provide read-only advice in Rakazo. No test group or enrollment challenge is part of the production setup.
 
-## Beta
+Guha reads fixed booking lots from the production PostgreSQL ledger, records allocations and their original booking/bar references there, and projects an audit row to **Delivery activity**. It waits for readback before confirming. On retry it reuses the committed event and its Sheet row. The required stock comes from the packing-list PDF. An operator requests delivery in the approved group, quotes any weight-fixing question, and can request `master allocation`. The packaged blank workbook uses the approved 16-tab layout. Use `--allocation-template` to specify a different approved blank XLSX. Guha confirms allocation separately from inventory dispatch or payment.
 
-[Beta branch](https://github.com/dlmandalia/Toolah-Rakazo/tree/beta) contains the five-role WhatsApp trials. Keep their separately paired listener and data outside production. Promote reviewed changes after their live beta acceptance.
+Use isolated PostgreSQL, Sheet and WhatsApp test scopes for fictional acceptance messages. Do not use a production workbook for tests.

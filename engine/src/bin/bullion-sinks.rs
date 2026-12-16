@@ -4,6 +4,8 @@ mod postgres;
 mod connector;
 #[path = "sinks/google.rs"]
 mod google;
+#[path = "sinks/guha_sheet.rs"]
+mod guha_sheet;
 #[path = "sinks/projection.rs"]
 mod projection;
 
@@ -241,6 +243,8 @@ fn main() -> Result<()> {
         [verb] if verb == "initialize-trial-sheets" => projection::initialize(&root, true),
         [verb] if verb == "configure-production-sheets" => projection::configure_production(&root),
         [verb] if verb == "verify-sheets" => projection::verify(&root),
+        [verb, sequence] if verb == "sync-guha-event" => guha_sheet::sync(&root, sequence.parse()?),
+        [verb] if verb == "verify-guha" => guha_sheet::verify(&root),
         [verb, run] if verb == "reconcile-trial-trades" => {
             projection::reconcile_trial_trades(&root, run)
         }

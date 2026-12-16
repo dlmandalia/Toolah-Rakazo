@@ -98,6 +98,7 @@ func run() error {
 	router := flag.String("router", "", "absolute path to the shared three-platform router")
 	dedicated := flag.Bool("dedicated", false, "respond to incoming messages in all direct and group chats")
 	pair := flag.Bool("pair", false, "pair dedicated test number locally")
+	listGroups := flag.Bool("list-groups", false, "list group names and IDs for the linked account")
 	fixture := flag.Bool("fixture", false, "run synthetic message without a network connection")
 	chat := flag.String("test-chat", "", "exact approved test chat JID")
 	user := flag.String("test-sender", "", "exact approved test sender JID")
@@ -108,7 +109,7 @@ func run() error {
 	discover := flag.Bool("identify-test", false, "print chat and sender locally only for exact BULLION TEST IDENTIFY messages")
 	enroll := flag.String("enroll", "", "save one approved test group and sender to this absolute path")
 	flag.Parse()
-	if !*dedicated || !filepath.IsAbs(*stateDir) || *allowGroup || *enroll != "" || *guhaConfig != "" || *privateGroup != "" {
+	if !*dedicated || !filepath.IsAbs(*stateDir) || *allowGroup || *enroll != "" || *privateGroup != "" {
 		return fmt.Errorf("production needs a dedicated number and an absolute session directory")
 	}
 	dir = *stateDir
@@ -116,8 +117,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if guha != nil && guha.Chat != *chat && *privateGroup == "" {
-		return fmt.Errorf("verify the separate delivery trial group by name")
+	if guha != nil && !guha.Production {
+		return fmt.Errorf("a dedicated listener requires production delivery configuration")
 	}
 	if *dedicated && (*discover || *chat != "" || *user != "") {
 		return fmt.Errorf("dedicated mode cannot include enrollment or sender filters")
@@ -134,7 +135,7 @@ func run() error {
 		}
 		challenge = "BULLION TEST " + hex.EncodeToString(token[:])
 	}
-	if !*pair && !*fixture {
+	if !*pair && !*fixture && !*listGroups {
 		fmt.Println("Ready, unpaired. Use -fixture for the offline demo.")
 		return nil
 	}
@@ -162,6 +163,28 @@ func run() error {
 	}
 	cli := whatsmeow.NewClient(dev, nil)
 	defer cli.Disconnect()
+	if *listGroups {
+		if dev.ID == nil {
+			return fmt.Errorf("link the dedicated WhatsApp number before listing groups")
+		}
+		if err = cli.Connect(); err != nil {
+			return err
+		}
+		if !cli.WaitForConnection(15 * time.Second) {
+			return fmt.Errorf("could not connect the linked number")
+		}
+		groupCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+		defer stop()
+		groups, err := cli.GetJoinedGroups(groupCtx)
+		if err != nil {
+			return err
+		}
+		rows := make([]map[string]string, 0, len(groups))
+		for _, info := range groups {
+			rows = append(rows, map[string]string{"name": info.Name, "jid": info.JID.String()})
+		}
+		return json.NewEncoder(os.Stdout).Encode(rows)
+	}
 	var queue *replyQueue
 	if !*discover {
 		if *router == "" || (!*dedicated && (*chat == "" || (*user == "" && !*allowGroup))) {
@@ -219,12 +242,6 @@ func run() error {
 		deliveryChat := guha != nil && m.Info.IsGroup && m.Info.Chat.String() == guha.Chat
 		if queue == nil || !conversation(m.Info.Chat.Server) || (!*dedicated && !deliveryChat && (!m.Info.IsGroup || m.Info.Chat.String() != *chat || (!*allowGroup && m.Info.Sender.String() != *user))) {
 			return
-		}
-		if os.Getenv("BULLION_MODIFIER_ONLY") == "1" {
-			prefix, _, ok := strings.Cut(txt, ":")
-			if !ok || (prefix != "Modifier" && !strings.EqualFold(prefix, "Modifier "+os.Getenv("BULLION_MODIFIER_EDITION"))) {
-				return
-			}
 		}
 		media := false
 		if txt == "" {
@@ -284,7 +301,7 @@ func run() error {
 		e.GuhaDelivery = guha.accepts(e)
 		if quote != "" && (contextInfo.GetRemoteJID() == "" || contextInfo.GetRemoteJID() == chatJID) {
 			var source string
-			if err := queue.call("resolve-quote", map[string]string{"chat": chatJID, "sender": e.Sender, "id": quote}, &source); err != nil {
+			if err := queue.call("resolve-quote", map[string]string{"chat": chatJID, "sender": m.Info.Sender.String(), "id": quote}, &source); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			} else {
 				quote = source

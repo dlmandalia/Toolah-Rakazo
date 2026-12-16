@@ -16,7 +16,8 @@ PACKAGE = Path(__file__).resolve().parent
 PLATFORM = (PACKAGE / "platform.txt").read_text().strip()
 SLUG = {"Orca": "Toolah-Okra", "OpenBot": "Toolah-OpenBot", "Rakazo": "Toolah-Rakazo"}[PLATFORM]
 WINDOWS = os.name == "nt"
-NAMES = ["bullion-demo", "bullion-native", "bullion-sinks", "bullion-router", "bullion-documents"]
+NAMES = ["bullion-demo", "bullion-native", "bullion-sinks", "bullion-router", "bullion-documents",
+         "bullion-allocation", "bullion-measure"]
 SHEET = re.compile(r"https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{25,100})(?:[/?#].*)?")
 
 
@@ -210,6 +211,7 @@ def production_runtime(args, where, state, binaries, env, sql, cfg, sheet):
             command([sink, "verify-sheets"], env=env, timeout=180)
         else:
             print("The live database is connected. There are no bookings yet.")
+        command([sink, "verify-guha"], env=env, timeout=180)
         return
     write(where / "native-broadcast.json", {
         "mode":"independent", "run":"production-" + cfg["installationId"],
@@ -232,11 +234,25 @@ def production_runtime(args, where, state, binaries, env, sql, cfg, sheet):
         })
     else:
         write(where / "role-service.json", None)
+    listener = [executable(binaries,"bullion-whatsapp"), "-state-dir", state, "-pair", "-dedicated",
+                "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db"]
+    access = read(where / "delivery-access.json")
+    if access["chat"]:
+        storage = where.parent / "guha"
+        storage.mkdir(exist_ok=True)
+        template = Path(cfg.get("allocationTemplate") or PACKAGE / "templates/Allocation.xlsx").resolve(strict=True)
+        guha = where / "guha-production.json"
+        adapter = where / "guha-adapter.json"
+        write(guha, {"production": True, "run": cfg["installationId"], "chat": access["chat"],
+                     "senders": access["senders"], "storage": str(storage), "template": str(template)})
+        write(adapter, {"Production": True, "Chat": access["chat"], "Senders": access["senders"],
+                        "Storage": str(storage), "LinuxConfig": str(guha),
+                        "LinuxBinary": str(executable(binaries,"bullion-allocation")),
+                        "Outbox": str(where.parent / "training/sequential")})
+        listener.extend(["-guha-trial", adapter])
     if args.action == "install":
         print(f"{SLUG} live setup is ready. Start the service to link WhatsApp.")
         return
-    listener = [executable(binaries,"bullion-whatsapp"), "-state-dir", state, "-pair", "-dedicated",
-                "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db"]
     workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
     if agents:
         workers["bullion-specialists"] = [executable(binaries,"bullion-native"),"role-worker"]
@@ -292,12 +308,13 @@ def supervise(workers, where, state, env):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action",choices=["install","start","up","verify","provision-agents"])
+    ap.add_argument("action",choices=["install","start","up","verify","provision-agents","list-groups"])
     default_root = Path(os.environ.get("LOCALAPPDATA",Path.home())) if WINDOWS else Path.home()/".local/state"
     ap.add_argument("--root",type=Path,default=default_root/(SLUG+"-Live"))
     ap.add_argument("--sheet-url")
     ap.add_argument("--pg-service")
     ap.add_argument("--rakazo-login", help="private host-local login file for an existing Rakazo service")
+    ap.add_argument("--allocation-template", help="approved local blank allocation workbook")
     ap.add_argument("--codex", default="codex")
     ap.add_argument("--build", action="store_true")
     args = ap.parse_args()
@@ -319,6 +336,16 @@ def main():
         except OSError as error:
             raise RuntimeError("Another operation is active for this data root.") from error
         cfg = prepare(args,root,path)
+        if args.action == "list-groups":
+            command([executable(PACKAGE / "bin","bullion-whatsapp"), "-state-dir", root / "whatsapp",
+                     "-dedicated", "-list-groups"], timeout=45)
+            return
+        if args.allocation_template:
+            template = Path(args.allocation_template).expanduser().resolve(strict=True)
+            if not template.is_file() or template.suffix.lower() != ".xlsx":
+                raise RuntimeError("Supply a blank allocation XLSX.")
+            cfg["allocationTemplate"] = str(template)
+            write(path, cfg)
         if args.rakazo_login:
             cfg["loginFile"] = str(Path(args.rakazo_login).expanduser().resolve(strict=True))
         if args.action == "provision-agents" or args.rakazo_login:
