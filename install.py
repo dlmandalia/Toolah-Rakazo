@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from setup_platform import provision
 
 
 PACKAGE = Path(__file__).resolve().parent
@@ -125,7 +126,7 @@ def prepare(args, root, config_path):
         raise RuntimeError("Supply a writable Google Sheets URL with --sheet-url.")
     suffix = secrets.token_hex(6)
     cfg = {"sheetUrl":args.sheet_url, "installationId":suffix,
-           "pgContainer":f"bbms-{PLATFORM.lower()}-{suffix}", "pgService":args.pg_service,
+           "pgContainer":f"bbms-{PLATFORM.lower()}-{suffix}", "pgService":args.pg_service or existing_service(),
            "codex":args.codex, "platformCli":args.platform_cli, "bookingAgent":args.booking_agent,
            "workspace":args.workspace, "loginFile":args.rakazo_login,
            "bookingChat":args.booking_chat,"bookingOwner":args.booking_owner,
@@ -136,6 +137,18 @@ def prepare(args, root, config_path):
     cfg["edition"] = PLATFORM
     write(config_path, cfg)
     return cfg
+
+
+def existing_service():
+    if not shutil.which("psql"):
+        return None
+    service = SLUG.lower()
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PGHOST", "PGDATABASE", "PGUSER", "PGPORT", "PGPASSWORD"}}
+    env.update(PGSERVICE=service, PGCONNECT_TIMEOUT="5")
+    result = subprocess.run(["psql", "-XqAtw", "-c", "SELECT 1"], env=env,
+                            capture_output=True, text=True, timeout=10)
+    return service if result.returncode == 0 and result.stdout.strip() == "1" else None
 
 
 def validate(cfg):
@@ -225,8 +238,13 @@ COMMIT;
 """
     if args.action != "verify":
         command([*sql, "-Xq", "-v", "ON_ERROR_STOP=1"], input=setup_sql.encode(), env=env, stdout=subprocess.DEVNULL)
+    sheet = SHEET.fullmatch(cfg["sheetUrl"]).group(1)
     if args.action == "install":
-        print(f"{SLUG} installed at {root}. PostgreSQL schema is ready.")
+        write(where / "sheets.json", {PLATFORM:sheet})
+        write(where / "sheet-writer-settings.json",
+              {"codex":cfg.get("codex") or "codex", "group":cfg.get("bookingChat") or "", "after":0})
+        command([executable(binaries, "bullion-sinks"), "initialize-sheets"], env=env, timeout=180)
+        print(f"{SLUG} installed at {root}. PostgreSQL schema and Sheet tabs are ready.")
         return
     pin = root / "enrollment.json"
     adapter = executable(binaries,"bullion-whatsapp")
@@ -244,7 +262,6 @@ COMMIT;
         raise RuntimeError("Invalid saved WhatsApp enrollment.")
     if cfg.get("deliveryChat") == scope["chat"]:
         raise RuntimeError("Choose a separate group for Guha delivery.")
-    sheet = SHEET.fullmatch(cfg["sheetUrl"]).group(1)
     if args.action == "verify":
         stored = subprocess.check_output([*sql,"-XqAt","-v","ON_ERROR_STOP=1","-c","SELECT installation || ':' || edition FROM public.toolaah_installation"],env=env,text=True)
         if stored.strip() != f"{identity}:{PLATFORM}":
@@ -348,20 +365,25 @@ def main():
             lock.bind(("127.0.0.1",lock_port))
         except OSError as error:
             raise RuntimeError("Another operation is active for this data root.") from error
-        if not path.exists():
-            cfg = prepare(args,root,path)
-            try:
-                validate(cfg)
-            except Exception:
-                path.unlink()
-                raise
-        else:
-            cfg = prepare(args,root,path)
+        cfg = prepare(args,root,path)
+        need(cfg.get("codex") or "codex")
+        if not cfg.get("bookingAgent"):
+            for key, option in (("platformCli", args.platform_cli), ("loginFile", args.rakazo_login),
+                                ("workspace", args.workspace), ("bookingAgent", args.booking_agent)):
+                if option:
+                    cfg[key] = option
+            if not cfg.get("bookingAgent"):
+                try:
+                    cfg["bookingAgent"] = provision(PLATFORM,root,cfg,PACKAGE,write)
+                finally:
+                    write(path,cfg)
+            else:
+                write(path,cfg)
         runtime(args,root,cfg)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError,OSError,ValueError,subprocess.CalledProcessError) as error:
+    except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as error:
         sys.exit(f"{SLUG}: {error}")

@@ -1,5 +1,7 @@
 # Toolaah BBMS
 
+Start with [Install this edition with an AI](INSTALL-WITH-AI.md) for the Sheet URL setup, automatic agent creation and WhatsApp pairing. The flags below cover explicit account and agent overrides.
+
 This repository installs one independent WhatsApp booking and delivery edition. `platform.txt` identifies the edition. Each installation owns its WhatsApp linked-device session, queue, PostgreSQL database, Sheet configuration, and local files.
 
 **Installing with an AI agent?** Give it this repository URL and ask it to follow [AGENTS.md](AGENTS.md). The commands below also work directly.
@@ -7,7 +9,7 @@ This repository installs one independent WhatsApp booking and delivery edition. 
 ## Prerequisites
 
 - Windows x64 or Linux x64 with Python 3.10 or newer. On Windows, the bundled database uses Docker in WSL 2 under the `Ubuntu` distribution. On Linux it uses local Docker. For an existing PostgreSQL host, install `psql` and configure a dedicated database with a libpq service profile instead.
-- The selected platform installed, signed in, and able to answer a test prompt. The installer takes the existing agent name or ID. OpenBot needs Node.js, the installed `openbot-cli.mjs`, and Local scripts enabled on the selected agent. Orca needs its local CLI and booking session. Rakazo needs the local instance at `127.0.0.1:5173` with a configured model and a restricted local login file.
+- An authorized model account for this platform. The installer can provision a dedicated Booking agent. See the AI install guide for platform-specific account and local runtime setup.
 - A signed-in Codex CLI with the Google Drive connector authorized for Google Sheets. Share a writable Google Sheet with that connected account. Provide its URL to the installer. A Sheet URL alone does not grant access.
 - A dedicated WhatsApp account and an authorized booking group. The account holder scans the Linked Devices QR. A group owner sends the enrollment challenge if the installer has not already been given the approved group and sender IDs.
 - For Guha delivery, supply a reviewed blank allocation XLSX template matching the layout in [Guha.md](Guha.md), plus a separate approved WhatsApp group and sender. Install Poppler and Tesseract on Linux or inside Windows WSL Ubuntu. Delivery Order issuance and contact synchronization are pending features.

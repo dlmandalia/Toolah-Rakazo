@@ -229,6 +229,7 @@ fn main() -> Result<()> {
     match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [verb, p] if verb == "export" => export(&root, p),
         [verb] if verb == "worker" => projection::worker(&root),
+        [verb] if verb == "initialize-sheets" => projection::initialize(&root),
         [verb] if verb == "verify-sheets" => projection::verify(&root),
         [verb, run] if verb == "reconcile-trial-trades" => {
             projection::reconcile_trial_trades(&root, run)

@@ -54,7 +54,11 @@ const PRICE: (&str, i64, &[&str]) = (
 type Tab = (&'static str, i64, &'static [&'static str]);
 type Row = Vec<Value>;
 fn read(sheet: &mut impl Sheet, id: &str, title: &str, range: &str) -> Result<Row> {
-    let result=sheet.call("get_spreadsheet_range",json!({"spreadsheet_id":id,"sheet_name":title,"range":range,"value_render_option":"UNFORMATTED_VALUE"}))?;
+    let address = format!("'{}'!{range}", title.replace('\'', "''"));
+    let result=sheet.call("get_spreadsheet_range",json!({"spreadsheet_id":id,"sheet_name":title,"range":address,"value_render_option":"UNFORMATTED_VALUE"}))?;
+    let returned = result["range"].as_str().and_then(|range| range.rsplit_once('!'));
+    ensure!(returned.is_some_and(|(tab, _)| tab.trim_matches('\'').replace("''", "'") == title),
+        "Sheet readback did not address {title}");
     Ok(result["values"][0].as_array().cloned().unwrap_or_default())
 }
 fn update(gid: i64, index: i64, row: &Row) -> Value {
@@ -71,31 +75,18 @@ fn update(gid: i64, index: i64, row: &Row) -> Value {
     json!({"updateCells":{"start":{"sheetId":gid,"rowIndex":index,"columnIndex":0},"rows":[{"values":values}],"fields":"userEnteredValue"}})
 }
 fn ensure_tabs(sheet: &mut impl Sheet, id: &str) -> Result<()> {
+    let actual = sheet.call("get_spreadsheet_metadata", json!({"spreadsheet_id":id}))?;
+    let tabs = actual["sheets"].as_array().context("missing Sheet tab metadata")?;
     for (title, gid, header) in [EVENT, DEAL, PRICE] {
         let row = header.iter().map(|s| json!(s)).collect();
-        let existing = match read(sheet, id, title, "A1:K1") {
-            Ok(existing) => existing,
-            Err(e) => {
-                let msg = e.to_string().to_lowercase();
-                if ![
-                    "parse range",
-                    "not found",
-                    "invalid range",
-                    "unable to parse",
-                    "unknown sheet",
-                    "does not exist",
-                    "not a valid",
-                    "nosheet",
-                ]
-                .iter()
-                .any(|s| msg.contains(s))
-                {
-                    return Err(e);
-                }
-                sheet.call("batch_update_spreadsheet",json!({"spreadsheet_id":id,"requests":[{"addSheet":{"properties":{"sheetId":gid,"title":title,"gridProperties":{"frozenRowCount":1}}}},update(gid,0,&row)]}))?;
-                read(sheet, id, title, "A1:K1")?
-            }
-        };
+        if let Some(tab) = tabs.iter().find(|tab| tab["properties"]["title"] == title) {
+            ensure!(tab["properties"]["sheetId"] == gid, "unexpected tab ID in {title}");
+        } else {
+            ensure!(!tabs.iter().any(|tab| tab["properties"]["sheetId"] == gid),
+                "reserved tab ID is already used by another tab in this Sheet");
+            sheet.call("batch_update_spreadsheet",json!({"spreadsheet_id":id,"requests":[{"addSheet":{"properties":{"sheetId":gid,"title":title,"gridProperties":{"frozenRowCount":1}}}},update(gid,0,&row)]}))?;
+        }
+        let existing = read(sheet, id, title, "A1:K1")?;
         ensure!(existing == row, "unexpected header in {title}");
     }
     Ok(())
@@ -492,12 +483,25 @@ mod tests {
     #[derive(Default)]
     struct MemorySheet {
         rows: HashMap<(i64, i64), Row>,
+        tabs: HashMap<i64, String>,
         bad_read: bool,
     }
     impl Sheet for MemorySheet {
         fn call(&mut self, tool: &str, args: Value) -> Result<Value> {
+            if tool == "get_spreadsheet_metadata" {
+                let sheets: Vec<_> = self.tabs.iter().map(|(id, title)| {
+                    json!({"properties":{"sheetId":id,"title":title}})
+                }).collect();
+                return Ok(json!({"sheets":sheets}));
+            }
             if tool == "batch_update_spreadsheet" {
                 for request in args["requests"].as_array().unwrap() {
+                    if let Some(properties) = request.pointer("/addSheet/properties") {
+                        let id = properties["sheetId"].as_i64().unwrap();
+                        let title = field(properties, "title")?;
+                        ensure!(self.tabs.insert(id, title.to_owned()).is_none(), "duplicate tab");
+                        continue;
+                    }
                     let update = &request["updateCells"];
                     let start = &update["start"];
                     let row = update["rows"][0]["values"]
@@ -525,15 +529,17 @@ mod tests {
                 return Ok(json!({}));
             }
             if self.bad_read {
-                return Ok(json!({"values":[["unexpected"]]}));
+                return Ok(json!({"range":"Sheet1!A1:K1","values":[]}));
             }
             let tab = [EVENT, DEAL, PRICE]
                 .into_iter()
                 .find(|t| args["sheet_name"] == t.0)
                 .unwrap();
             let range = field(&args, "range")?;
-            let idx: i64 = range[1..].split(':').next().unwrap().parse()?;
-            Ok(json!({"values":[self.rows[&(tab.1,idx-1)]]}))
+            let (_, cells) = range.rsplit_once('!').context("unqualified range")?;
+            let idx: i64 = cells[1..].split(':').next().unwrap().parse()?;
+            let values: Vec<_> = self.rows.get(&(tab.1, idx - 1)).into_iter().collect();
+            Ok(json!({"range":range,"values":values}))
         }
     }
     #[test]
@@ -749,6 +755,16 @@ pub fn reconcile_trial_trades(root: &Path, run: &str) -> Result<()> {
         }
         tx.commit()?;
         println!("{p}: {} original trial rows reconciled", repairs.len());
+    }
+    Ok(())
+}
+
+pub fn initialize(root: &Path) -> Result<()> {
+    let cfg = config(&root.join("sheet-writer-settings.json"))?;
+    let ids = sheet_ids(root)?;
+    let mut sheet = Connector::open(&cfg)?;
+    for id in ids.as_object().context("missing configured Sheets")?.values() {
+        ensure_tabs(&mut sheet, id.as_str().context("invalid configured Sheet ID")?)?;
     }
     Ok(())
 }
