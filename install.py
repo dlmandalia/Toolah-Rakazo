@@ -64,7 +64,7 @@ def compile_binaries(root):
     return binaries
 
 
-def database(cfg, env):
+def database(cfg, env, verify=False):
     service = cfg.get("pgService")
     if service:
         # libpq resolves the host, restricted database user and TLS settings.
@@ -84,8 +84,11 @@ def database(cfg, env):
     if inspect.returncode == 0:
         if inspect.stdout.strip() != identity:
             raise RuntimeError("The PostgreSQL container belongs to a different installation.")
-        command([*options, "start", container], stdout=subprocess.DEVNULL)
+        if not verify:
+            command([*options, "start", container], stdout=subprocess.DEVNULL)
     else:
+        if verify:
+            raise RuntimeError("Install the database before running verification.")
         v = subprocess.run([*options, "volume", "inspect", volume, "--format", '{{index .Labels "' + label + '"}}'], capture_output=True, text=True)
         if v.returncode == 0 and v.stdout.strip() != identity:
             raise RuntimeError("The PostgreSQL volume belongs to a different installation.")
@@ -96,7 +99,7 @@ def database(cfg, env):
         command([*options,"run","-d","--name",container,"--label",f"{label}={identity}",
                  "--network","none","--restart","unless-stopped","--mount",f"type=volume,source={volume},target=/var/lib/postgresql/data",
                  "--env-file","/dev/stdin","postgres:16"], input=input_env, stdout=subprocess.DEVNULL)
-    for _ in range(60):
+    for _ in range(2 if verify else 60):
         if subprocess.run([*options,"exec",container,"pg_isready","-q","-h","127.0.0.1","-U","postgres","-d","bullion_trial"]).returncode == 0:
             break
         time.sleep(1)
@@ -167,10 +170,12 @@ def runtime(args, root, cfg):
     state = root / "whatsapp"
     state.mkdir(exist_ok=True)
     binaries = PACKAGE / "bin" if executable(PACKAGE / "bin", "bullion-native").is_file() else root / "bin"
-    if args.build or not executable(binaries, "bullion-native").is_file():
+    if args.action == "verify" and not executable(binaries, "bullion-native").is_file():
+        raise RuntimeError("Install binaries before running verification.")
+    if args.action != "verify" and (args.build or not executable(binaries, "bullion-native").is_file()):
         binaries = compile_binaries(root)
     aliases = root / "party-forms.json"
-    if not aliases.exists():
+    if not aliases.exists() and args.action != "verify":
         write(aliases, {"demo metals":"Demo Metals"})
     parties = read(aliases)
     if not isinstance(parties,dict) or any(k != k.strip().lower() or not k or not isinstance(v,str) or not v.strip() for k,v in parties.items()):
@@ -186,7 +191,7 @@ def runtime(args, root, cfg):
         env["BULLION_ORCA_WORKSPACE"] = cfg["workspace"]
     if cfg.get("loginFile"):
         env["BULLION_RAKAZO_LOGIN"] = str(Path(cfg["loginFile"]).resolve())
-    sql = database(cfg, env)
+    sql = database(cfg, env, verify=args.action == "verify")
     identity = cfg["installationId"]
     schema = (PACKAGE / "schema.sql").read_text(encoding="utf-8").strip().removeprefix("BEGIN;").removesuffix("COMMIT;")
     setup_sql = f"""
@@ -212,7 +217,8 @@ INSERT INTO public.toolaah_installation(installation, edition) VALUES ('{identit
 {schema}
 COMMIT;
 """
-    command([*sql, "-Xq", "-v", "ON_ERROR_STOP=1"], input=setup_sql.encode(), env=env, stdout=subprocess.DEVNULL)
+    if args.action != "verify":
+        command([*sql, "-Xq", "-v", "ON_ERROR_STOP=1"], input=setup_sql.encode(), env=env, stdout=subprocess.DEVNULL)
     if args.action == "install":
         print(f"{SLUG} installed at {root}. PostgreSQL schema is ready.")
         return
@@ -232,6 +238,9 @@ COMMIT;
         raise RuntimeError("Choose a separate group for Guha delivery.")
     sheet = SHEET.fullmatch(cfg["sheetUrl"]).group(1)
     if args.action == "verify":
+        stored = subprocess.check_output([*sql,"-XqAt","-v","ON_ERROR_STOP=1","-c","SELECT installation || ':' || edition FROM public.toolaah_installation"],env=env,text=True)
+        if stored.strip() != f"{identity}:{PLATFORM}":
+            raise RuntimeError("This database belongs to a different installation.")
         check = subprocess.check_output([*sql,"-XqAt","-v","ON_ERROR_STOP=1","-c",f"SELECT count(*) FROM public.booking_results WHERE platform='{PLATFORM}' AND outcome->>'status' IN ('demo_booked','purchase_booked','gold_booked')"], env=env, text=True)
         if int(check.strip()) == 0:
             raise RuntimeError("Send one approved test booking before verifying Sheets against PostgreSQL.")
@@ -297,6 +306,11 @@ def main():
     root = args.root.expanduser().resolve()
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     path = root / "server.json"
+    if args.action == "verify":
+        if not path.is_file():
+            raise RuntimeError("Install this edition before running verification.")
+        runtime(args,root,read(path))
+        return
     import socket
     # The single instance lock is released automatically on process exit.
     import hashlib
