@@ -291,10 +291,6 @@ fn routed(root: &Path, args: &[String]) -> Result<(Value, bool)> {
             .ok_or("No verified silver confirmation")?;
         return Ok((json!({"text":body}), false));
     }
-    if args == ["--dispatch-approved"] {
-        controls::dispatch(root)?;
-        return Ok((Value::Null, false));
-    }
     let routes: Routes = serde_json::from_value(config(root, "routes.json")?)?;
     let mut db = connect(root, "delivery.sqlite")?;
     init(&mut db)?;
@@ -309,6 +305,12 @@ fn routed(root: &Path, args: &[String]) -> Result<(Value, bool)> {
             let sender = string(&e, "sender")?;
             if !configured.as_array().is_some_and(|senders| senders.iter().any(|id| id == sender)) {
                 return Ok((json!({"status":"handled","group_response":"say:Please ask your booking administrator to register this WhatsApp number."}),false));
+            }
+            if controls::platform_change_request(string(&e, "text")?) {
+                return Ok((json!({"status":"handled","group_response":"say:Open Modifier inside Rakazo for software, rule, or reply-format changes."}),false));
+            }
+            if let Some(reply) = controls::role_request(root, &e)? {
+                return Ok((reply,false));
             }
             if string(&e,"text")?.split_once(':').is_some_and(|(prefix, _)| {
                 ["Modifier","Nala","File Processing","Guha","Role trial"].iter().any(|role|

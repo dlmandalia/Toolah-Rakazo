@@ -17,11 +17,22 @@ fn is_owner(cfg: &Value, sender: &str) -> bool {
         .any(|owner| account(sender) == account(owner))
 }
 
+pub fn platform_change_request(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.split_once(':').is_some_and(|(prefix, _)| {
+        matches!(prefix.trim(), "modifier" | "modifier rakazo" | "modifier okra" | "modifier openbot")
+    }) || contains(&text, &[
+        "change the script", "update the script", "upgrade the script", "modify the script",
+        "upgrade the booking script", "change the rule", "change the booking rule",
+        "change the format", "change the reply format", "compact format", "separate lines format",
+        "reply style", "require customer name", "only allow customer", "allow whole-book",
+        "whole book balance off", "whole book balance on",
+    ])
+}
+
 pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
     let text = string(event, "text")?;
-    let (role, request) = if let Some(s) = text.strip_prefix("Modifier:") {
-        ("modifier", s)
-    } else if let Some(s) = text.strip_prefix("Guha review:") {
+    let (role, request) = if let Some(s) = text.strip_prefix("Guha review:") {
         ("delivery", s)
     } else if let Some(s) = text.strip_prefix("Nala:") {
         ("nala", s)
@@ -42,42 +53,37 @@ pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
     if service.is_null() {
         return Ok(None);
     }
-    let owner = config(root, "booking-owner.json")?;
     let id = string(event, "id")?;
-    let in_scope = if role == "delivery" {
-        (service["guha_booking_review"] == true
-            && event["chat_jid"] == owner["group"] && group(id, &owner["group"]))
-        || (event["guha_delivery"] == true
-            && config(root, "delivery-groups.json")?
-                .as_array()
-                .is_some_and(|groups| {
-                    groups
-                        .iter()
-                        .any(|chat| event["chat_jid"] == *chat && group(id, chat))
-                }))
+    let sender = string(event, "sender")?;
+    let production = config(root, "native-broadcast.json")?["production"] == true;
+    let authorized = if production {
+        service["production"] == true && group(id, &event["chat_jid"])
+            && config(root, "production-operators.json")?
+                .as_array().is_some_and(|ids| ids.iter().any(|value| value == sender))
     } else {
-        event["chat_jid"] == owner["group"] && group(id, &owner["group"])
+        let owner = config(root, "booking-owner.json")?;
+        let in_scope = if role == "delivery" {
+            (service["guha_booking_review"] == true
+                && event["chat_jid"] == owner["group"] && group(id, &owner["group"]))
+                || (event["guha_delivery"] == true
+                    && config(root, "delivery-groups.json")?.as_array().is_some_and(|groups| {
+                        groups.iter().any(|chat| event["chat_jid"] == *chat && group(id, chat))
+                    }))
+        } else {
+            event["chat_jid"] == owner["group"] && group(id, &owner["group"])
+        };
+        in_scope && is_owner(&owner, sender)
     };
-    if !in_scope {
-        return Ok(None);
-    }
     let say = |text: &str| Some(json!({"status":"handled","group_response":format!("say:{text}")}));
-    if event["edited"] == true
-        || event["forwarded"] == true
-        || !event["sender"]
-            .as_str()
-            .is_some_and(|sender| is_owner(&owner, sender))
-    {
-        return Ok(say(
-            "Only the verified test-group owner can invoke this specialist pilot.",
-        ));
+    if !authorized || event["edited"] == true || event["forwarded"] == true {
+        return Ok(say("Ask from an authorized WhatsApp number and send a fresh message or PDF."));
     }
     let request = request.trim();
     if request.is_empty() || request.len() > 1300 {
         return Ok(say("Please send a short request after the role name."));
     }
     if (role == "files" && (event["media"] != true || event["document_context"].is_null()))
-        || (matches!(role, "modifier" | "delivery" | "nala") && event["media"] == true)
+        || (matches!(role, "delivery" | "nala") && event["media"] == true)
     {
         return Ok(say(if role == "files" {
             "Attach a PDF to use File Processing."
@@ -123,7 +129,8 @@ pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
             serde_json::to_vec(&json!({
                 "id":id,"role":role,"request":request,"document":event["document_context"],
                 "targets":service[role],"booking":service["booking"],"delivery":service["delivery"],
-                "document_trial":service["document_trial"],"booking_date":event["booking_date"],
+                "document_trial":(!production).then_some(&service["document_trial"]),
+                "production":production,"booking_date":event["booking_date"],
                 "created_ms":millis()
             }))?,
         )?;
@@ -187,8 +194,7 @@ pub fn role_trial(root: &Path, event: &Value) -> Result<Option<Value>> {
 fn db(root: &Path) -> Result<Connection> {
     let c = connect(root, "booking-controls.db")?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS settings(book TEXT,key TEXT,value TEXT,PRIMARY KEY(book,key));
-        CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,book TEXT,owner TEXT,request TEXT,kind TEXT,value TEXT,state TEXT,created REAL);
-        CREATE TABLE IF NOT EXISTS answers(id TEXT PRIMARY KEY,reply TEXT);")?;
+")?;
     Ok(c)
 }
 fn setting(db: &Connection, g: &str, k: &str, default: &str) -> Result<String> {
@@ -220,37 +226,6 @@ fn account(jid: &str) -> (&str, &str) {
         }
     }
     (local, server)
-}
-fn style(s: &str) -> Option<&'static str> {
-    if contains(
-        s,
-        &[
-            "one line",
-            "one-line",
-            "single line",
-            "short format",
-            "compact format",
-            "ek line",
-        ],
-    ) {
-        Some("compact")
-    } else if contains(
-        s,
-        &[
-            "separate lines",
-            "multiple lines",
-            "multiline",
-            "each field on",
-            "har field",
-            "line by line",
-        ],
-    ) {
-        Some("lines")
-    } else if contains(s, &["default format", "normal format"]) {
-        Some("default")
-    } else {
-        None
-    }
 }
 pub fn preference(root: &Path, e: &Value, k: &str, default: &str) -> Result<String> {
     match scoped(root, e)? {
@@ -343,158 +318,7 @@ pub fn manage(root: &Path, e: &Value) -> Result<Option<String>> {
             return Ok(Some(lines.join("\n")));
         }
     }
-    let cmd = contains(
-        &t,
-        &[
-            "format",
-            "reply style",
-            "upgrade the script",
-            "change the script",
-            "change the rule",
-            "change the booking rule",
-            "update the script",
-            "upgrade the booking script",
-            "modify the script",
-            "only allow customer",
-            "allow whole-book",
-            "require customer name",
-            "whole book balance off",
-            "whole book balance on",
-        ],
-    );
-    let g = string(&cfg, "group")?;
-    let owner = string(&cfg, "owner")?;
-    let id = string(e, "id")?;
-    if !is_owner(&cfg, string(e, "sender")?) {
-        return Ok(cmd
-            .then(|| "Only the booking owner can change reply settings or booking rules.".into()));
-    }
-    let mut conn = db(root)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(reply) = tx
-        .query_row("select reply from answers where id=?", [id], |r| r.get(0))
-        .optional()?
-    {
-        return Ok(Some(reply));
-    }
-    let now = millis() as f64 / 1000.0;
-    let pending:Option<(String,String,String)>=tx.query_row("select id,kind,value from proposals where book=? and owner=? and state='pending' and created>? order by created desc limit 1",params![g,owner,now-86400.0],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-    let yes = [
-        "yes",
-        "yes do it",
-        "go ahead",
-        "approved",
-        "approve",
-        "haan",
-        "yes please",
-        "i agree",
-        "do it",
-        "ok do it",
-    ];
-    let no = ["no", "cancel", "reject", "nahi", "leave it"];
-    let decision = pending.filter(|(pid, _, _)| {
-        yes.contains(&t.as_str())
-            || no.contains(&t.as_str())
-            || ["approve ", "reject "]
-                .iter()
-                .any(|p| t.strip_prefix(p) == Some(&pid.to_lowercase()))
-    });
-    let save = |k: &str, v: &str| {
-        tx.execute(
-            "insert or replace into settings values(?,?,?)",
-            params![g, k, v],
-        )
-    };
-    let s = style(&t);
-    let waiting = s.is_some() && setting(&tx, g, "await_style", "0")? == "1";
-    let reply = if let Some((pid, kind, val)) = decision {
-        let approved = !no.contains(&t.as_str()) && !t.starts_with("reject ");
-        let state = if !approved {
-            "cancelled"
-        } else if kind == "custom" {
-            "approved"
-        } else {
-            "applied"
-        };
-        tx.execute(
-            "update proposals set state=? where id=?",
-            params![state, pid],
-        )?;
-        if !approved {
-            format!("Cancelled {pid}.")
-        } else if kind == "total_balance" {
-            save(&kind, &val)?;
-            format!(
-                "Changed. Whole-book balance requests now {}",
-                if val == "off" {
-                    "ask for a customer name."
-                } else {
-                    "show the total from PostgreSQL."
-                }
-            )
-        } else {
-            format!(
-                "Approved change {pid} is queued for implementation and testing. I’ll keep the current rules until a tested release is ready."
-            )
-        }
-    } else if cmd || waiting {
-        if (contains(&t, &["format", "reply style"]) || waiting)
-            && !contains(
-                &t,
-                &[
-                    "change the script",
-                    "update the script",
-                    "upgrade the script",
-                    "modify the script",
-                ],
-            )
-        {
-            if let Some(mode) = s {
-                save("format", mode)?;
-                save("await_style", "0")?;
-                format!("Updated. Booking replies will use the {mode} format.")
-            } else {
-                save("await_style", "1")?;
-                "What would you like changed? For example, one line for the whole booking, or separate lines for each field?".into()
-            }
-        } else {
-            let (kind, val, change) = if contains(
-                &t,
-                &["allow whole-book", "whole book balance on"],
-            ) {
-                ("total_balance","on","Allow members of this booking group to request the whole-book PostgreSQL total.".into())
-            } else if contains(
-                &t,
-                &[
-                    "only allow customer",
-                    "require customer name",
-                    "whole book balance off",
-                ],
-            ) {
-                ("total_balance","off","Ask for a customer name on balance requests; this disables the book-wide total.".into())
-            } else {
-                (
-                    "custom",
-                    request,
-                    format!(
-                        "Prepare and test this script change: {request}. A custom change still needs implementation and release."
-                    ),
-                )
-            };
-            let pid = hash(id)[..8].to_uppercase();
-            tx.execute("update proposals set state='superseded' where book=? and owner=? and state='pending'",params![g,owner])?;
-            tx.execute(
-                "insert into proposals values(?,?,?,?,?,?,'pending',?)",
-                params![pid, g, owner, request, kind, val, now],
-            )?;
-            format!("Proposed change {pid}: {change} Shall I do it? Reply yes or no.")
-        }
-    } else {
-        return Ok(None);
-    };
-    tx.execute("insert into answers values(?,?)", params![id, reply])?;
-    tx.commit()?;
-    Ok(Some(reply))
+    Ok(None)
 }
 pub fn format_reply(root: &Path, e: &Value, response: String) -> Result<String> {
     let Some(body) = response.strip_prefix("say:") else {
@@ -515,54 +339,6 @@ pub fn format_reply(root: &Path, e: &Value, response: String) -> Result<String> 
         _ => response,
     })
 }
-pub fn dispatch(root: &Path) -> Result<()> {
-    if !root.join("booking-controls.db").exists() {
-        return Ok(());
-    }
-    let mut conn = db(root)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let row:Option<(String,String)>=tx.query_row("select id,request from proposals where state='approved' and kind='custom' order by created limit 1",[],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-    if let Some((id, request)) = row {
-        let cfg = config(root, "booking-owner.json")?;
-        let prompt = format!(
-            "Owner-approved Bullion change {id}. Work in the shared Bullion project at {}. The owner's requested change is {}. Implement the approved scope in the shared source for Orca, OpenBot and Rakazo. Use isolated test ledgers. Run the relevant regression tests, describe affected behavior and provide test evidence. Do not modify historical bookings or send live test messages. If implementation would expand the approved scope, request a new approval.",
-            string(&cfg, "project")?,
-            json!(request)
-        );
-        let ack: Value = serde_json::from_str(&command(
-            &[
-                "node".into(),
-                openbot()?,
-                "run".into(),
-                "Sugriva".into(),
-                "-".into(),
-                "--id".into(),
-                format!("bullion-change-{id}"),
-                "--json".into(),
-            ],
-            &prompt,
-            20,
-        )?)?;
-        let delivery = string(&ack, "deliveryId")?;
-        if delivery.is_empty() {
-            return Err("Empty change delivery receipt".into());
-        }
-        tx.execute_batch(
-            "create table if not exists change_deliveries(proposal text primary key,delivery text)",
-        )?;
-        tx.execute(
-            "insert or ignore into change_deliveries values(?,?)",
-            params![id, delivery],
-        )?;
-        tx.execute(
-            "update proposals set state='submitted' where id=? and state='approved'",
-            [id],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod cleanup_tests {
     use super::*;

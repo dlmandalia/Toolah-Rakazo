@@ -193,11 +193,21 @@ fn specialist_ingest(root: &Path, request: &Request) -> bool {
     let Some(base) = root.parent().and_then(Path::parent) else {
         return false;
     };
-    let runtime = base.join("whatsapp");
+    let runtime = env::var_os("BULLION_ROOT").map(PathBuf::from).unwrap_or_else(|| {
+        let packaged = base.join("runtime");
+        if packaged.is_dir() { packaged } else { base.join("whatsapp") }
+    });
     if !runtime.join("role-service.json").is_file()
         || !(request.query.trim().is_empty() || specialist(&request.query))
     {
         return false;
+    }
+    if load::<Value>(&runtime.join("native-broadcast.json")).ok().flatten()
+        .is_some_and(|cfg| cfg["production"] == true)
+    {
+        return load::<Value>(&runtime.join("production-operators.json")).ok().flatten()
+            .and_then(|ids| ids.as_array().map(|ids| ids.iter().any(|id| id == &request.sender)))
+            .unwrap_or(false);
     }
     let Ok(Some(owner)) = load::<Value>(&runtime.join("booking-owner.json")) else {
         return false;

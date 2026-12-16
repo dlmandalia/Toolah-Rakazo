@@ -24,62 +24,49 @@ fn acknowledge_only_matching_committed_platforms() {
     assert_eq!(response(&rows).unwrap(), "pending");
 }
 #[test]
-fn owner_policy_requires_approval_and_replays_once() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!(
-        "bullion-router-controls-{}-{}",
-        std::process::id(),
-        millis()
-    ));
-    fs::create_dir(&dir)?;
-    fs::write(
-        dir.join("booking-owner.json"),
-        r#"{"group":"group","owner":"12345@lid"}"#,
-    )?;
-    let mut event = json!({"id":"wa-group-1","sender":"other","text":"require customer name"});
-    assert!(
-        controls::manage(&dir, &event)?
-            .unwrap()
-            .contains("Only the booking owner")
-    );
-    event["sender"] = json!("12345:96@s.whatsapp.net");
-    assert!(
-        controls::manage(&dir, &event)?
-            .unwrap()
-            .contains("Only the booking owner")
-    );
-    event["sender"] = json!("12345:96@lid");
-    let proposal = controls::manage(&dir, &event)?.unwrap();
-    assert!(proposal.contains("Proposed change"));
-    assert_eq!(controls::manage(&dir, &event)?, Some(proposal));
-    assert_eq!(
-        controls::preference(&dir, &event, "total_balance", "on")?,
-        "on"
-    );
-    event["id"] = json!("wa-group-2");
-    event["text"] = json!("yes");
-    assert!(
-        controls::manage(&dir, &event)?
-            .unwrap()
-            .contains("Changed.")
-    );
-    assert_eq!(
-        controls::preference(&dir, &event, "total_balance", "on")?,
-        "off"
-    );
-    event["id"] = json!("wa-group-3");
-    event["text"] = json!("please use separate lines format");
-    assert!(
-        controls::manage(&dir, &event)?
-            .unwrap()
-            .contains("lines format")
-    );
-    assert_eq!(
-        controls::format_reply(&dir, &event, "say:Booked. Two pending.".into())?,
-        "say:Booked.\nTwo pending."
-    );
-    fs::remove_file(dir.join("booking-owner.json"))?;
-    fs::remove_file(dir.join("booking-controls.db"))?;
-    fs::remove_dir(dir)?;
+fn software_requests_are_separate_from_business_edits() {
+    for text in [
+        "Modifier Rakazo: approve deadbeef",
+        "modifier: change a booking message",
+        "please change the script",
+        "please use separate lines format",
+        "require customer name",
+    ] {
+        assert!(controls::platform_change_request(text), "{text}");
+    }
+    for text in [
+        "modify this booking to 2 peti",
+        "cancel the previous trade",
+        "please change the delivery to 2 peti",
+        "change the price to 150000",
+    ] {
+        assert!(!controls::platform_change_request(text), "{text}");
+    }
+}
+
+#[test]
+fn live_pdf_uses_the_operator_registry_and_cannot_enable_the_trial_writer() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("bullion-live-pdf-{}-{}", std::process::id(), millis()));
+    let root = dir.join("runtime");
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("native-broadcast.json"), r#"{"production":true}"#)?;
+    fs::write(root.join("production-operators.json"), r#"["1000@s.whatsapp.net"]"#)?;
+    fs::write(root.join("role-service.json"),
+        r#"{"production":true,"files":{"Rakazo":"processor"},"document_trial":{"allow_write":true}}"#)?;
+    let mut event = json!({
+        "id":"wa-2000@g.us-1","chat_jid":"2000@g.us","sender":"3000@s.whatsapp.net",
+        "text":"PDF attachment","media":true,
+        "document_context":{"pages":[{"page":1,"text":"packing list"}]}
+    });
+    assert_ne!(controls::role_request(&root, &event)?.unwrap()["group_response"], "trial");
+    assert!(!root.join("role-inbox").exists());
+    event["sender"] = json!("1000@s.whatsapp.net");
+    assert_eq!(controls::role_request(&root, &event)?.unwrap()["group_response"], "trial");
+    let file = root.join("role-inbox").join(format!("{}.json",hash("wa-2000@g.us-1")));
+    let job: Value = serde_json::from_slice(&fs::read(file)?)?;
+    assert_eq!(job["targets"]["Rakazo"], "processor");
+    assert!(job["document_trial"].is_null());
+    fs::remove_dir_all(dir)?;
     Ok(())
 }
 

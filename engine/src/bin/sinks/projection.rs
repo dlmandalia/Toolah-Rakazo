@@ -444,19 +444,8 @@ fn serve(root: &Path, p: &str, id: &str, cfg: &Value) -> Result<()> {
     let mut sheet = Connector::open(cfg)?;
     ensure_tabs(&mut sheet, id)?;
     log(root, &format!("{p} ready"));
-    let mut next_change = Instant::now();
     loop {
         if !step(&mut sheet, id, p, &mut db, cfg)? {
-            if p == "OpenBot" && Instant::now() >= next_change {
-                let router = env::current_exe()?
-                    .with_file_name(format!("bullion-router{}", env::consts::EXE_SUFFIX));
-                let status = command(router)
-                    .arg("--dispatch-approved")
-                    .env("BULLION_ROOT", root)
-                    .status()?;
-                ensure!(status.success(), "approved change dispatch pending");
-                next_change = Instant::now() + Duration::from_secs(10);
-            }
             thread::sleep(Duration::from_millis(300));
         }
     }

@@ -2,8 +2,6 @@ use super::*;
 #[path = "document_trial.rs"]
 mod document_trial;
 
-const FIELDS: [&str; 5] = ["booking", "premium", "mcx", "weight", "timing"];
-
 fn write_json(path: &Path, value: &V) -> R<()> {
     let temp = path.with_extension("tmp");
     fs::write(&temp, serde_json::to_vec(value)?)?;
@@ -14,9 +12,7 @@ fn write_json(path: &Path, value: &V) -> R<()> {
 fn prompt(job: &V, tag: &str) -> R<String> {
     let request = nonempty(&job["request"])?;
     let data = json!({"request":request,"document":job["document"]});
-    let instruction = if job["role"] == "modifier" {
-        r#"You are the Bullion Modifier. The verified owner requested a sandbox receipt preview. Work only by returning JSON, without tools or code execution. Never apply to live systems. Translate the user's request into the display layout. Return one JSON object: {"tag":"TAG","lines":[{"field":"booking","label":""},{"field":"premium","label":"Premium"},{"field":"mcx","label":"MCX"},{"field":"weight","label":"Weight"},{"field":"timing","label":""}],"summary":"One short sentence describing the sandbox change."}. Each field must appear exactly once. Reorder fields or change labels as requested. Use short single-line labels; no values in labels. A request outside receipt display must return {"tag":"TAG","summary":"Explain that this needs a separate approved change."} without lines. Never change amounts or booking records."#
-    } else if job["role"] == "delivery" {
+    let instruction = if job["role"] == "delivery" {
         r#"You are the native Guha agent. Do a read-only delivery review. Use your installed Guha round-three instructions and allocation skill. You may read those local instructions or skill if needed. Do not use tools to write, allocate, send, dispatch, or access customer data. Reply with exactly one JSON object: {"tag":"TAG","skill_revision":"your installed Guha revision or unavailable","summary":"Your short WhatsApp answer to the review."}. The role test needs your actual installed revision. Do not infer it from the app name or invent it."#
     } else if job["role"] == "nala" {
         r#"You are Nala, the rules and skills adviser. Reply using your installed Nala instructions and the owner's request. Use no tools. Ask one focused question if an important rule is unconfirmed. Never approve, apply, or persist a rule, change source, or write booking/delivery records. Return exactly one JSON object: {"tag":"TAG","summary":"Short explanation or draft rule for owner review."}."#
@@ -45,45 +41,6 @@ fn short_text(value: &V, limit: usize) -> R<&str> {
         "invalid reply text",
     )?;
     Ok(text)
-}
-
-fn modifier(value: &V) -> R<String> {
-    let summary = short_text(&value["summary"], 450)?;
-    let Some(lines) = value["lines"].as_array() else {
-        return Ok(summary.to_owned());
-    };
-    check(lines.len() == FIELDS.len(), "wrong receipt field count")?;
-    let mut seen = std::collections::BTreeSet::new();
-    let mut rows = Vec::new();
-    for row in lines {
-        let field = nonempty(&row["field"])?;
-        check(
-            FIELDS.contains(&field) && seen.insert(field),
-            "invalid/duplicate receipt field",
-        )?;
-        let label = row["label"].as_str().ok_or("missing receipt label")?.trim();
-        check(
-            label.len() <= 60 && !label.chars().any(char::is_control),
-            "invalid receipt label",
-        )?;
-        let sample = match field {
-            "booking" => "EXAMPLE METALS | 2 PETI",
-            "premium" => "-437/kg",
-            "mcx" => "PENDING",
-            "weight" => "60 kg",
-            "timing" => "12 ms queued | 0 AI tokens",
-            _ => unreachable!(),
-        };
-        rows.push(if label.is_empty() {
-            sample.to_owned()
-        } else {
-            format!("{label} {sample}")
-        });
-    }
-    Ok(format!(
-        "Sandbox format saved. {summary}\n\nSample receipt\n{}",
-        rows.join("\n")
-    ))
 }
 
 fn file_reply(value: &V, job: &V) -> R<String> {
@@ -224,8 +181,7 @@ fn handoff(
 
 fn verified_progress(progress: &V) -> bool {
     progress["answer"].is_object()
-        && (progress["role"] == "modifier"
-            || progress["role"] == "delivery"
+        && (matches!(progress["role"].as_str(), Some("delivery" | "nala"))
             || progress["answer"]["route"] == "clarify"
             || progress["handoff_answer"].is_object())
 }
@@ -255,6 +211,9 @@ fn deliver(root: &Path, dir: &Path, job: &V, platform: &str) -> R<()> {
     if ready.try_exists()? {
         return Ok(());
     }
+    if job["role"] == "modifier" {
+        return write_json(&ready, &json!("Open Modifier inside Rakazo to continue this change."));
+    }
     let mut progress = if state.try_exists()? {
         read_json(&state)?
     } else {
@@ -265,7 +224,6 @@ fn deliver(root: &Path, dir: &Path, job: &V, platform: &str) -> R<()> {
         .as_u64()
         .unwrap_or(epoch().as_millis() as u64);
     let role = match s(&job["role"]) {
-        "modifier" => "Modifier",
         "delivery" => "Guha",
         "nala" => "Nala",
         _ => "File Processing",
@@ -333,16 +291,7 @@ fn deliver(root: &Path, dir: &Path, job: &V, platform: &str) -> R<()> {
             Err(_) => return Ok(()),
         };
         let answer = parse_answer(&raw, &tag).and_then(|value| {
-            let reply = if role == "Modifier" {
-                let reply = modifier(&value)?;
-                if value["lines"].is_array() {
-                    write_json(
-                        &root.join(format!("role-format-{platform}.json")),
-                        &value["lines"],
-                    )?;
-                }
-                reply
-            } else if role == "Guha" {
+            let reply = if role == "Guha" {
                 let revision = short_text(&value["skill_revision"], 64)?;
                 let expected = match platform {
                     "Orca" => "GUHA-R3-OKRA-1",
@@ -377,7 +326,7 @@ fn deliver(root: &Path, dir: &Path, job: &V, platform: &str) -> R<()> {
             }
         }
     }
-    let mut reply = if matches!(role, "Modifier" | "Guha") {
+    let mut reply = if matches!(role, "Guha" | "Nala") {
         nonempty(&progress["extraction_reply"])?.to_owned()
     } else {
         let Some(reply) = handoff(job, platform, &tag, &state, &mut progress)? else {
@@ -457,20 +406,6 @@ pub fn worker(root: &Path) -> R<()> {
 #[cfg(test)]
 mod test {
     use super::*;
-    #[test]
-    fn accepts_reordering_and_rejects_duplicates() {
-        let mut value = json!({"summary":"Preview", "lines": [
-            {"field":"mcx","label":"MCX status:"},{"field":"booking","label":""},
-            {"field":"premium","label":"Premium"},{"field":"weight","label":"Weight"},{"field":"timing","label":""}
-        ]});
-        assert!(
-            modifier(&value)
-                .unwrap()
-                .contains("\nMCX status: PENDING\nEXAMPLE METALS")
-        );
-        value["lines"][1]["field"] = json!("mcx");
-        assert!(modifier(&value).is_err());
-    }
     #[test]
     fn verifies_document_page_and_doubtful_id() {
         let job = json!({"document":{"status":"ocr_matched","pages":[{"page":1}]}});

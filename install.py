@@ -157,7 +157,7 @@ def runtime(args, root, cfg):
         binaries = compile_binaries(root)
     env = dict(os.environ)
     for key in ("PGSERVICE", "PGHOST", "PGDATABASE", "PGUSER", "PGPORT", "PGPASSWORD",
-                "BULLION_MODIFIER_ONLY", "BULLION_RAKAZO_LOGIN"):
+                "BULLION_MODIFIER_ONLY", "BULLION_RAKAZO_LOGIN", "BULLION_RAKAZO_BOT"):
         env.pop(key, None)
     env["BULLION_ROOT"] = str(where)
     sql = database(cfg, env, verify=args.action == "verify")
@@ -222,12 +222,24 @@ def production_runtime(args, where, state, binaries, env, sql, cfg, sheet):
     })
     command([sink, "configure-production-sheets"], env=env, timeout=180)
     env["BULLION_PARTY_FORMS"] = str(where / "production-parties.json")
+    agents = cfg.get("agents", {})
+    if agents:
+        login = Path(cfg["loginFile"]).resolve(strict=True)
+        env.update(BULLION_RAKAZO_LOGIN=str(login), BULLION_RAKAZO_BOT=agents["booking"])
+        write(where / "role-service.json", {
+            "production":True,
+            **{role:{PLATFORM:agent} for role,agent in agents.items() if role != "modifier"},
+        })
+    else:
+        write(where / "role-service.json", None)
     if args.action == "install":
         print(f"{SLUG} live setup is ready. Start the service to link WhatsApp.")
         return
     listener = [executable(binaries,"bullion-whatsapp"), "-state-dir", state, "-pair", "-dedicated",
                 "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db"]
     workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
+    if agents:
+        workers["bullion-specialists"] = [executable(binaries,"bullion-native"),"role-worker"]
     workers["whatsapp"] = listener
     supervise(workers, where, state, env)
 
@@ -280,11 +292,12 @@ def supervise(workers, where, state, env):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action",choices=["install","start","up","verify"])
+    ap.add_argument("action",choices=["install","start","up","verify","provision-agents"])
     default_root = Path(os.environ.get("LOCALAPPDATA",Path.home())) if WINDOWS else Path.home()/".local/state"
     ap.add_argument("--root",type=Path,default=default_root/(SLUG+"-Live"))
     ap.add_argument("--sheet-url")
     ap.add_argument("--pg-service")
+    ap.add_argument("--rakazo-login", help="private host-local login file for an existing Rakazo service")
     ap.add_argument("--codex", default="codex")
     ap.add_argument("--build", action="store_true")
     args = ap.parse_args()
@@ -306,6 +319,17 @@ def main():
         except OSError as error:
             raise RuntimeError("Another operation is active for this data root.") from error
         cfg = prepare(args,root,path)
+        if args.rakazo_login:
+            cfg["loginFile"] = str(Path(args.rakazo_login).expanduser().resolve(strict=True))
+        if args.action == "provision-agents" or args.rakazo_login:
+            if PLATFORM != "Rakazo":
+                raise RuntimeError("Native production provisioning is available for Rakazo.")
+            from setup_platform import provision
+            provision(PLATFORM, root, cfg, PACKAGE, write)
+            write(path,cfg)
+            if args.action == "provision-agents":
+                print("Five native Rakazo profiles are ready. Modifier is available in Rakazo.")
+                return
         if args.action == "up":
             args.action = "install"
             runtime(args,root,cfg)
