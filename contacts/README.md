@@ -20,3 +20,5 @@ Booking shorthand and Guha delivery use the local contact lookup. Ask for the le
 The snapshot includes a WhatsApp destination only when the explicit approval matches Google. A changed or deleted number needs review. Customer messages for verified trades, amendments, cancellations, allocations, and weight-fixings are a separate outbound feature. Keep sends disabled until a durable outbox tied to verified events, recipient approval, and actual WhatsApp acceptance are in place.
 
 On an enabled installation the booking group owner can also send **Sync now** as a standalone WhatsApp message. The reply acknowledges the request. Use status to check completion.
+
+Every booking format checks for conflicts between the official party directory and the contacts snapshot before choosing a ledger party. When the nickname conflicts, reply to the clarification with the exact legal company. If the optional directory is enabled and the snapshot cannot be read, the booking worker holds the request until the directory is available. A failed refresh keeps the last complete snapshot readable.

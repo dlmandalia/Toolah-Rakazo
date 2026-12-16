@@ -820,6 +820,22 @@ fn compatible(draft: &V, proposal: &V) -> bool {
                 .or(proposal["pricing"]["terms"]["direct"].as_f64())
 }
 
+pub(super) fn contact_question(text: &str, quoted: bool) -> Option<V> {
+    if crate::contact_directory::unavailable() {
+        return Some(json!({"action":"ask","reply":"The contact directory is unavailable. Please ask the owner to check the last sync before booking."}));
+    }
+    let normalized = norm(text);
+    let conflict = crate::contact_directory::conflict(&normalized, &FORMS)?;
+    let mut answer = json!({"action":"ask","reply":conflict.question()});
+    if !quoted && !conflict.body.is_empty() {
+        let body = premium_shorthand(&normalized).map(|(_, body)| body).unwrap_or(conflict.body);
+        answer["_slot"] = json!("booking_party");
+        answer["_draft"] = json!(body);
+        answer["_contact_choices"] = json!(conflict.choices);
+    }
+    Some(answer)
+}
+
 pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>> {
     use rules::{PARTY_SQL, SENDER_SQL, THREAD_SQL};
     let quote = s(&event["quoted_id"]);
@@ -856,6 +872,9 @@ pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>>
     text = single.replace(&text, "").into_owned();
     text = refer.replace(&text, "").into_owned();
     text = new.replace(&text, "").into_owned();
+    if let Some(question) = contact_question(&text, !quote.is_empty()) {
+        return Ok(Some(question));
+    }
     let shorthand = premium_shorthand(&text);
     let mut alternatives = Vec::new();
     let party = match &shorthand {
@@ -893,8 +912,13 @@ pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>>
         let Some(party) = party else {
             return Ok(Some(json!({"action":"ask","reply":"Please reply to the original question with the party’s exact ledger name."})));
         };
+        if let Some(choices) = draft["_contact_choices"].as_array()
+            && !choices.iter().any(|choice| s(choice).eq_ignore_ascii_case(&party))
+        {
+            return Ok(Some(json!({"action":"ask","reply":"Please reply to the original question with one of the listed legal company names."})));
+        }
         resolves = Some(source.clone());
-        Some((party.clone(), nonempty(&draft["_draft"])?.to_owned()))
+        Some((party, nonempty(&draft["_draft"])?.to_owned()))
     } else {
         None
     };

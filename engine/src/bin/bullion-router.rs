@@ -1,3 +1,5 @@
+#[path = "../contact_directory.rs"]
+mod contact_directory;
 #[path = "shared/confirmation.rs"]
 mod confirmation;
 #[path = "shared/telemetry.rs"]
@@ -74,6 +76,18 @@ fn decide(
         || event["quoted"] == true && event["quoted_id"].as_str().is_none_or(str::is_empty)
     {
         return Ok(json!({"status":"clarification","customer_reply":"Please send the order as a new message, or reply to the original trade in this chat to change it."}));
+    }
+    if contact_directory::unavailable() {
+        return Ok(json!({"status":"clarification","customer_reply":"The contact directory is unavailable. Ask the owner to check the last sync before booking."}));
+    }
+    if std::env::var_os("BULLION_CONTACTS_FILE").is_some() {
+        let legacy = std::env::var_os("BULLION_PARTY_FORMS")
+            .map(fs::read_to_string).transpose()?
+            .unwrap_or_else(|| include_str!("../party_forms.json").into());
+        let legacy = serde_json::from_str(&legacy)?;
+        if let Some(conflict) = contact_directory::conflict(text, &legacy) {
+            return Ok(json!({"status":"clarification","customer_reply":conflict.question()}));
+        }
     }
     let configured = group(id, &config(root, "conversation-test-group.json")?);
     let book = configured.then_some(
