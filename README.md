@@ -39,7 +39,7 @@ Supply these additional flags on the first `install` command where applicable:
 
 The Rakazo login JSON contains `email` and `password`. Create it on the destination host, outside the repository, and restrict it to the service user. On Windows set a restricted NTFS ACL. On Linux use mode `0600`. The installer does not transmit or commit that file. The bundled database publishes no port. An external libpq service should use a dedicated database and a verified TLS connection when remote.
 
-Scan the QR under **WhatsApp → Linked Devices**. If the listener prints an enrollment challenge, send it from the authorized owner phone in the approved group. The terminal stays open while the workers run. Use the same `--root PATH` for every command if you choose a custom root. Stop the process with Ctrl+C. In production, run `start` under a supervisor that restarts it after failure or reboot, using the same signed-in account.
+Scan the QR under **WhatsApp → Linked Devices**. If the listener prints an enrollment challenge, send it from the authorized owner phone in the approved group. The terminal stays open while the workers run. The launcher retries an exited worker and reports repeated failures. Use the same `--root PATH` for every command if you choose a custom root. Stop the process with Ctrl+C. Configure the host to restart `start` after a reboot under the same signed-in account.
 
 ## Acceptance before use
 

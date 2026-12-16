@@ -272,26 +272,46 @@ COMMIT;
         adapter_config = root / "guha-adapter.json"
         write(adapter_config,{"Chat":cfg["deliveryChat"],"Senders":[cfg["deliverySender"]],"Storage":str(storage),"LinuxBinary":str(executable(binaries,"bullion-allocation")),"LinuxConfig":str(allocator),"Outbox":str(root/"training/sequential")})
         listener += ["-guha-trial",adapter_config,"-verify-private-group",cfg["deliveryGroup"],"-verify-group-size",str(cfg["deliveryGroupSize"])]
-    children = []
-    try:
-        for name in ("bullion-native","bullion-sinks"):
+    workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
+    workers["whatsapp"] = listener
+    children = {}
+    restarts = {name:0 for name in workers}
+
+    def start(name):
+        if name == "whatsapp":
+            # Keep the link QR visible on the first start.
+            process = subprocess.Popen(workers[name],cwd=where,env=env)
+        else:
             with (where / (name + ".log")).open("ab") as log:
-                children.append(subprocess.Popen([executable(binaries,name),"worker"],cwd=where,env=env,stdout=log,stderr=subprocess.STDOUT,
-                                                   creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0))
-        # The listener stays attached so a first-time QR is visible.
-        children.append(subprocess.Popen(listener,cwd=where,env=env))
+                process = subprocess.Popen(workers[name],cwd=where,env=env,stdout=log,stderr=subprocess.STDOUT,
+                                           creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
+        children[name] = (process,time.monotonic())
+
+    try:
+        for name in workers:
+            start(name)
         while True:
-            for child in children:
-                if child.poll() is not None:
-                    raise RuntimeError(f"A worker exited with status {child.returncode}. Check {where}.")
+            for name,(child,started) in list(children.items()):
+                if child.poll() is None:
+                    continue
+                if time.monotonic()-started >= 60:
+                    restarts[name] = 0
+                if restarts[name] >= 3:
+                    raise RuntimeError(f"{name} failed repeatedly. Check {where}.")
+                if name == "whatsapp" and not (state/"dedicated-device.db").exists():
+                    raise RuntimeError("WhatsApp pairing failed before saving a session.")
+                restarts[name] += 1
+                print(f"{name} stopped with status {child.returncode}. Restart {restarts[name]} of 3.",flush=True)
+                time.sleep(2*restarts[name])
+                start(name)
             time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
-        for child in children:
+        for child,_ in children.values():
             if child.poll() is None:
                 child.terminate()
-        for child in children:
+        for child,_ in children.values():
             try:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
