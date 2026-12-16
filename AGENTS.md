@@ -4,7 +4,7 @@ This branch installs the live booking service for a dedicated WhatsApp number. I
 
 ## Start from this URL
 
-If Antigravity receives just this branch URL, install the live booking service on the destination host. Use the matching **v0.1.0** Windows or Linux release from this private repository and verify the archive against its SHA-256 sidecar. Extract it into a separate production folder. Keep the beta package, WhatsApp session and databases separate.
+If Antigravity receives just this branch URL, install the live booking service on the destination host. Use the matching **v0.1.0** Windows or Linux release from this private repository and verify the archive against its SHA-256 sidecar. Extract it into a separate production folder. Use a number reserved for live bookings. If it was used for beta, stop the beta listener on that number before linking it live, and use a different number for subsequent beta tests. Keep the beta package, session store and database separate.
 
 1. Get the owner's production Google Sheet URL. Reuse the server's authorized Codex Google Drive connection with edit access to that Sheet. Complete its first-time authorization only if needed.
 2. Start the live service and open its WhatsApp QR in a visible console. Ask the owner to scan it from the dedicated bot number under Linked Devices. The service accepts direct and group conversations after this scan. There is no trial group or enrollment message.
