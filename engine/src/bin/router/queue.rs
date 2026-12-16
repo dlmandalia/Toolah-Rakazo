@@ -454,7 +454,8 @@ pub fn run(root: &Path, path: &str, action: &str) -> Result<Value> {
             let added = tx.execute("insert or ignore into replies(chat,sender,id,body,ack_id,reaction_id,reply_id) values(?,?,?,?,?,?,?)",
                 params![string(&v,"chat")?,string(&v,"sender")?,string(&v,"id")?,body.to_string(),string(&v,"ack_id")?,string(&v,"reaction_id")?,string(&v,"reply_id")?])?;
             if added == 1
-                && (body["guha_delivery"] == true
+                && (config(root, "native-broadcast.json").is_ok_and(|cfg| cfg["production"] == true)
+                    || body["guha_delivery"] == true
                     || (config(root, "conversation-test-group.json")?.as_str() == Some(chat)
                         && config(root, "native-broadcast.json")
                             .is_ok_and(|cfg| cfg["mode"] == "independent")))

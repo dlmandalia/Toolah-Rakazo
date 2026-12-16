@@ -1,6 +1,4 @@
 use super::*;
-#[path = "modifier.rs"]
-mod modifier;
 fn scoped(root: &Path, e: &Value) -> Result<Option<Value>> {
     let cfg = config(root, "booking-owner.json")?;
     let id = string(e, "id")?;
@@ -20,7 +18,6 @@ fn is_owner(cfg: &Value, sender: &str) -> bool {
 }
 
 pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
-    if let Some(response) = modifier::request(root, event)? { return Ok(Some(response)); }
     let text = string(event, "text")?;
     let (role, request) = if let Some(s) = text.strip_prefix("Modifier:") {
         ("modifier", s)

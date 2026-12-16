@@ -122,7 +122,15 @@ fn pg_receipt(queue: &Connection, root: &Path, seq: i64, data: &Value) -> Result
     let group = root.join("conversation-test-group.json");
     let src = field(data, "source_id")?;
     let trial = data["message"]["native_trial"].as_str().unwrap_or("");
-    if group.try_exists()? {
+    if config(&root.join("native-broadcast.json")).is_ok_and(|c| c["production"] == true)
+        && trial.starts_with("production-")
+    {
+        sql.push_str(&format!(
+            "INSERT INTO ledger_membership(platform,event_key,book,seq)
+             VALUES({},{},'Bullion Booking',{seq}) ON CONFLICT DO NOTHING;",
+            literal(field(data, "platform")?), literal(field(data, "event_key")?)
+        ));
+    } else if group.try_exists()? {
         let group = config(&group)?;
         if src.starts_with(&format!("wa-{}-", group.as_str().context("invalid group")?)) {
             let book = if trial.is_empty() {
@@ -231,6 +239,7 @@ fn main() -> Result<()> {
         [verb] if verb == "worker" => projection::worker(&root),
         [verb] if verb == "initialize-sheets" => projection::initialize(&root, false),
         [verb] if verb == "initialize-trial-sheets" => projection::initialize(&root, true),
+        [verb] if verb == "configure-production-sheets" => projection::configure_production(&root),
         [verb] if verb == "verify-sheets" => projection::verify(&root),
         [verb, run] if verb == "reconcile-trial-trades" => {
             projection::reconcile_trial_trades(&root, run)

@@ -35,7 +35,7 @@ const DEAL: (&str, i64, &[&str]) = (
     ],
 );
 const PRICE: (&str, i64, &[&str]) = (
-    "Trial pricing",
+    "Booking pricing",
     7223432,
     &[
         "Message ID",
@@ -90,6 +90,15 @@ fn ensure_tabs(sheet: &mut impl Sheet, id: &str) -> Result<()> {
         ensure!(existing == row, "unexpected header in {title}");
     }
     Ok(())
+}
+fn live_status(status: &str) -> &str {
+    match status {
+        "demo_booked" => "booked",
+        "demo_fixed" => "fixed",
+        "trial_modify" => "modified",
+        "trial_void" => "cancelled",
+        other => other,
+    }
 }
 fn local(root: &Path) -> Result<Connection> {
     let db = database(&root.join("sheet-writer.db"))?;
@@ -237,7 +246,7 @@ fn project(
     let event = vec![
         json!(src),
         json!(field(msg, "text")?),
-        json!(status),
+        json!(live_status(status)),
         cell(&o["party"]),
         cell(o.get("customer_reply").unwrap_or(&o["reason"])),
         cell(&o["original_event_id"]),
@@ -392,7 +401,11 @@ fn step(
     db: &mut Connection,
     cfg: &Value,
 ) -> Result<bool> {
-    let pat = format!("wa-{}-%", field(cfg, "group")?);
+    let pat = if cfg["production"] == true {
+        "wa-%".to_owned()
+    } else {
+        format!("wa-{}-%", field(cfg, "group")?)
+    };
     let after = cfg["after"]
         .as_i64()
         .context("missing projection starting row")?;
@@ -788,6 +801,71 @@ pub fn initialize(root: &Path, trial: bool) -> Result<()> {
     Ok(())
 }
 
+
+pub fn configure_production(root: &Path) -> Result<()> {
+    let settings = config(&root.join("sheet-writer-settings.json"))?;
+    let ids = sheet_ids(root)?;
+    let mut sheet = Connector::open(&settings)?;
+    let objects = ids.as_object().context("missing production Sheet configuration")?;
+    ensure!(objects.len() == 1, "production needs one Sheet");
+    let id = objects.values().next().and_then(Value::as_str).context("missing production Sheet ID")?;
+    let metadata = sheet.call("get_spreadsheet_metadata", json!({"spreadsheet_id":id}))?;
+    let tabs = metadata["sheets"].as_array().context("missing Sheet tabs")?;
+    ensure!(!tabs.iter().any(|tab| tab["properties"]["title"] == "Trial pricing"),
+        "Use a live Sheet without beta tabs. Keep the beta workbook separate.");
+    ensure_tabs(&mut sheet, id)?;
+    const PARTIES: &str = "Booking parties";
+    let header: Row = ["Alias", "Ledger party", "Authorized WhatsApp number"]
+        .into_iter().map(|s| json!(s)).collect();
+    if !tabs.iter().any(|tab| tab["properties"]["title"] == PARTIES) {
+        let gid = 1938416304;
+        ensure!(!tabs.iter().any(|tab| tab["properties"]["sheetId"] == gid),
+            "reserved Booking parties tab ID is in use");
+        sheet.call("batch_update_spreadsheet", json!({"spreadsheet_id":id,"requests":[
+            {"addSheet":{"properties":{"sheetId":gid,"title":PARTIES,"gridProperties":{"frozenRowCount":1}}}},
+            update(gid,0,&header)
+        ]}))?;
+    }
+    let contacts = sheet.call("get_spreadsheet_range", json!({
+        "spreadsheet_id":id, "sheet_name":PARTIES,"range":"'Booking parties'!A1:C",
+        "value_render_option":"FORMATTED_VALUE"
+    }))?;
+    ensure!(contacts["range"].as_str().is_some_and(|s| s.starts_with("'Booking parties'!") || s.starts_with("Booking parties!")),
+        "Booking parties readback did not name the correct tab");
+    let rows = contacts["values"].as_array().context("missing Booking parties headers")?;
+    ensure!(rows.first().and_then(Value::as_array) == Some(&header), "unexpected Booking parties headers");
+    let mut aliases = std::collections::BTreeMap::new();
+    let mut operators = std::collections::BTreeSet::new();
+    for (i, row) in rows.iter().enumerate().skip(1) {
+        let alias = row[0].as_str().unwrap_or("").trim().to_lowercase();
+        let party = row[1].as_str().unwrap_or("").trim();
+        let operator = row[2].as_str().unwrap_or("").trim();
+        if alias.is_empty() && party.is_empty() && operator.is_empty() {
+            continue;
+        }
+        if !alias.is_empty() || !party.is_empty() {
+            ensure!(!alias.is_empty() && !party.is_empty() && alias.len() <= 100 && party.len() <= 100
+                && !alias.chars().any(char::is_control) && !party.chars().any(char::is_control),
+                "Invalid party in Booking parties row {}", i+1);
+            ensure!(aliases.insert(alias, party.to_owned()).is_none_or(|old| old == party),
+                "Conflicting alias in Booking parties row {}", i+1);
+            let canonical = party.to_lowercase();
+            ensure!(aliases.insert(canonical, party.to_owned()).is_none_or(|old| old == party),
+                "Conflicting ledger party in Booking parties row {}", i+1);
+        }
+        if !operator.is_empty() {
+            let phone = operator.trim_end_matches("@s.whatsapp.net").trim_start_matches('+');
+            ensure!((8..=15).contains(&phone.len()) && phone.bytes().all(|b| b.is_ascii_digit()),
+                "Use an international WhatsApp number in Booking parties row {}", i+1);
+            operators.insert(format!("{phone}@s.whatsapp.net"));
+        }
+    }
+    fs::write(root.join("production-parties.json"), serde_json::to_vec(&aliases)?)?;
+    fs::write(root.join("production-operators.json"), serde_json::to_vec(&operators)?)?;
+    println!("Live Sheet verified. {} party aliases and {} authorized booking numbers loaded.",aliases.len(),operators.len());
+    Ok(())
+}
+
 pub fn verify(root: &Path) -> Result<()> {
     let cfg = config(&root.join("sheet-writer-settings.json"))?;
     let ids = sheet_ids(root)?;
@@ -855,7 +933,7 @@ pub fn verify(root: &Path) -> Result<()> {
         let event = vec![
             json!(source),
             msg["text"].clone(),
-            o["status"].clone(),
+            json!(live_status(field(o, "status")?)),
             cell(&o["party"]),
             cell(o.get("customer_reply").unwrap_or(&o["reason"])),
             cell(&o["original_event_id"]),

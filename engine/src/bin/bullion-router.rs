@@ -304,6 +304,24 @@ fn routed(root: &Path, args: &[String]) -> Result<(Value, bool)> {
         let mut raw = String::new();
         std::io::stdin().read_to_string(&mut raw)?;
         let mut e: Value = serde_json::from_str(&raw)?;
+        if config(root, "native-broadcast.json")?["production"] == true {
+            let configured = config(root, "production-operators.json")?;
+            let sender = string(&e, "sender")?;
+            if !configured.as_array().is_some_and(|senders| senders.iter().any(|id| id == sender)) {
+                return Ok((json!({"status":"handled","group_response":"say:Please ask your booking administrator to register this WhatsApp number."}),false));
+            }
+            if string(&e,"text")?.split_once(':').is_some_and(|(prefix, _)| {
+                ["Modifier","Nala","File Processing","Guha","Role trial"].iter().any(|role|
+                    prefix.eq_ignore_ascii_case(role) || prefix.to_lowercase().starts_with(&format!("{} ",role.to_lowercase())))
+            }) {
+                return Ok((json!({"status":"handled","group_response":"say:This number handles bookings, price fixing and booking reports."}),false));
+            }
+            let native = call("bullion-native", "handle", &e)?;
+            if native.is_null() {
+                return Ok((json!({"status":"handled","group_response":"say:Please send a booking, price fixing or booking report request."}),false));
+            }
+            return Ok((native,false));
+        }
         if let Some(mut reply) = controls::role_request(root, &e)? {
             if let Some(body) = reply["group_response"]
                 .as_str()

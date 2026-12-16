@@ -1,55 +1,30 @@
-# Toolaah BBMS
+# Toolah-Rakazo production
 
-**For an Antigravity install request from this GitHub URL, follow [the specialist trial install and WhatsApp test guide](SPECIALIST-TRIAL.md).** Create all five profiles, use a new Sheet and database, and report actual WhatsApp results.
+This branch installs the live booking service for a dedicated WhatsApp number. It handles supported booking, price-fixing and report requests. It keeps the source-code Modifier and the other specialist workflows on the beta branch.
 
-Start with [Install this edition with an AI](INSTALL-WITH-AI.md) for the Sheet URL setup, automatic agent creation and WhatsApp pairing. The flags below cover explicit account and agent overrides.
+## Start from this URL
 
-This repository installs one independent WhatsApp booking and delivery edition. `platform.txt` identifies the edition. Each installation owns its WhatsApp linked-device session, queue, PostgreSQL database, Sheet configuration, and local files.
+If Antigravity receives just this branch URL, install the live booking service on the destination host. Use the matching **v0.1.0** Windows or Linux release from this private repository and verify the archive against its SHA-256 sidecar. Extract it into a separate production folder. Keep the beta package, WhatsApp session and databases separate.
 
-**Installing with an AI agent?** Give it this repository URL and ask it to follow [AGENTS.md](AGENTS.md). The commands below also work directly.
+1. Get the owner's production Google Sheet URL. Reuse the server's authorized Codex Google Drive connection with edit access to that Sheet. Complete its first-time authorization only if needed.
+2. Start the live service and open its WhatsApp QR in a visible console. Ask the owner to scan it from the dedicated bot number under Linked Devices. The service accepts direct and group conversations after this scan. There is no trial group or enrollment message.
 
-## Prerequisites
-
-- Windows x64 or Linux x64 with Python 3.10 or newer. On Windows, the bundled database uses Docker in WSL 2 under the `Ubuntu` distribution. On Linux it uses local Docker. For an existing PostgreSQL host, install `psql` and configure a dedicated database with a libpq service profile instead.
-- An authorized model account for this platform. The installer can provision a dedicated Booking agent. See the AI install guide for platform-specific account and local runtime setup.
-- A signed-in Codex CLI with the Google Drive connector authorized for Google Sheets. Share a writable Google Sheet with that connected account. Provide its URL to the installer. A Sheet URL alone does not grant access.
-- A dedicated WhatsApp account and an authorized booking group. The account holder scans the Linked Devices QR. A group owner sends the enrollment challenge if the installer has not already been given the approved group and sender IDs.
-- For Guha delivery, supply a reviewed blank allocation XLSX template matching the layout in [Guha.md](Guha.md), plus a separate approved WhatsApp group and sender. Install Poppler and Tesseract on Linux or inside Windows WSL Ubuntu. Delivery Order issuance and contact synchronization are pending features.
-- A release archive contains the platform-specific binaries when available. For a source checkout, have Rust, Cargo, Go 1.26.4 or newer, and a native C compiler on PATH. The installer builds locally when binaries are missing.
-
-Platform setup references: [Orca](https://orca.dev/docs/bots), [OpenBot Local Scripts](https://github.com/nightly-labs/openbot/blob/main/docs/automation.md), [Rakazo self-hosting](https://rakazo.com/docs/self-host/).
-
-## Install and start
-
-Open a local shell in the extracted release or repository directory. Use `python` or `python3`, whichever runs Python 3. Enter the actual Sheet URL and agent ID for this deployment.
+For installation use Python 3.10 or newer, an authorized Codex CLI with its Google Drive app, and PostgreSQL. A running Docker engine provides a private per-installation database. On Windows that Docker engine runs in Ubuntu WSL 2. If native PostgreSQL is already available, create a new database and restricted login for production, then set up a libpq service and pass `--pg-service`. Reuse existing host approvals and OS prerequisites wherever possible. Do this on the server rather than asking the owner to manually install components.
 
 ```text
-python install.py install --sheet-url "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit" --booking-agent "YOUR_AGENT"
-python install.py start
-python install.py verify
+python install.py up --sheet-url "OWNER_SUPPLIED_LIVE_GOOGLE_SHEET_URL"
 ```
 
-Supply these additional flags on the first `install` command where applicable:
+The default runtime data directory ends in `-Live`. Use the same root for restarts with `python install.py start`. Run the console or host supervisor under the same account that can access the Google connection and WhatsApp device state. Preserve that data root on restart. The launcher supervises failed workers. After the first scan, arrange host-level auto-start under the same authorized account if the host allows it. The Google connection and WhatsApp link can require reauthorization when credentials expire.
 
-| Use | Flags |
-| --- | --- |
-| Orca | `--platform-cli PATH --workspace WORKSPACE_ID` |
-| OpenBot | `--platform-cli PATH_TO_OPENBOT_CLI_MJS` |
-| Rakazo | `--rakazo-login PATH_TO_PRIVATE_LOGIN_JSON` |
-| Existing PostgreSQL | `--pg-service SERVICE_NAME` |
-| Known approved booking group | `--booking-chat GROUP_JID --booking-owner SENDER_JID` |
-| Allow all members of that booking group | `--allow-group-members` |
-| Guha delivery | `--delivery-chat GROUP_JID --delivery-sender SENDER_JID --delivery-group GROUP_NAME --delivery-group-size COUNT --allocation-template PATH_TO_XLSX` |
+## Live booking access
 
-The Rakazo login JSON contains `email` and `password`. Create it on the destination host, outside the repository, and restrict it to the service user. On Windows set a restricted NTFS ACL. On Linux use mode `0600`. The installer does not transmit or commit that file. The bundled database publishes no port. An external libpq service should use a dedicated database and a verified TLS connection when remote.
+The installer initializes the managed Booking activity, Booking balances and Booking pricing tabs. It also reads the **Booking parties** tab from the supplied Sheet. Use column A for the trading alias, B for the exact ledger party name, and C for an authorized booking operator's international WhatsApp number. Add an operator on an otherwise blank alias row if they may book for multiple parties. Keep that Sheet editable only by trusted administrators. On a fresh Sheet this tab starts empty. Populate party names and operator numbers as business data before accepting bookings, then restart to load them. Do not copy synthetic trades into the Sheet.
 
-Scan the QR under **WhatsApp → Linked Devices**. If the listener prints an enrollment challenge, send it from the authorized owner phone in the approved group. The terminal stays open while the workers run. The launcher retries an exited worker and reports repeated failures. Use the same `--root PATH` for every command if you choose a custom root. Stop the process with Ctrl+C. Configure the host to restart `start` after a reboot under the same signed-in account.
+Registered senders can send real booking messages directly or from a group containing the bot. The service keeps conversation history, quotes and report access scoped to the original sender and chat. An unregistered number receives an access message. The service asks for missing information without recording a trade. This build uses the Rust booking path and runs independently of the platform's beta AI agents. It does not enable the beta source-modification or specialist routes.
 
-## Acceptance before use
+Check startup and PostgreSQL wiring with `python install.py verify`. It does not create a booking. Do not send acceptance or demo bookings through this production installation. Run any acceptance workflow in the separate beta release.
 
-1. Use an empty writable Sheet and a test WhatsApp group. Start with the owner as the only booking sender. Add real party aliases to the installation’s `party-forms.json` only after verifying their ledger names.
-2. Send `Demo Metals 2 peti -1100` in the authorized group. Expect a named premium-booked reply and two peti MCX pending. Quote that reply and send `MCX 151500/kg`. Confirm that the same trade was fixed.
-3. Run `python install.py verify` in a separate terminal. Confirm that the audit and pricing rows agree with PostgreSQL. Test an ambiguous party and confirm that it asks for the name without writing a trade.
-4. If Guha is enabled, send a synthetic packing list and authorized delivery request in its group. Reconcile the allocations and review the workbook and proforma results before using delivery on live bookings.
+## Beta
 
-Only after those checks should you move an existing number from another listener. Separate installations must retain separate data roots, database destinations, and writable Sheets. Keep the old data root for rollback and reconcile the last confirmed transaction before switching listeners.
+[Beta branch](https://github.com/dlmandalia/Toolah-Rakazo/tree/beta) contains the five-role WhatsApp trials. Keep their separately paired listener and data outside production. Promote reviewed changes after their live beta acceptance.

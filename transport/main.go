@@ -108,7 +108,9 @@ func run() error {
 	discover := flag.Bool("identify-test", false, "print chat and sender locally only for exact BULLION TEST IDENTIFY messages")
 	enroll := flag.String("enroll", "", "save one approved test group and sender to this absolute path")
 	flag.Parse()
-	if *dedicated || !filepath.IsAbs(*stateDir) { return fmt.Errorf("scope the listener to an approved group and absolute state directory") }
+	if !*dedicated || !filepath.IsAbs(*stateDir) || *allowGroup || *enroll != "" || *guhaConfig != "" || *privateGroup != "" {
+		return fmt.Errorf("production needs a dedicated number and an absolute session directory")
+	}
 	dir = *stateDir
 	guha, err := openGuha(*guhaConfig, *chat)
 	if err != nil {
@@ -265,7 +267,18 @@ func run() error {
 		if *router != "" {
 			e.ID = "wa-" + m.Info.Chat.String() + "-" + m.Info.ID
 		}
-		if deliveryChat && guha.Chat != *chat && !guha.accepts(e) {
+		// Keep WhatsApp send/quote routing on the original sender JID but prefer
+        // the verified phone JID for registered booking permission checks.
+        if *dedicated {
+            phone := m.Info.Sender.ToNonAD()
+            if phone.Server != "s.whatsapp.net" && m.Info.SenderAlt.Server == "s.whatsapp.net" {
+                phone = m.Info.SenderAlt.ToNonAD()
+            }
+            if !phone.IsEmpty() {
+                e.Sender = phone.String()
+            }
+        }
+        if deliveryChat && guha.Chat != *chat && !guha.accepts(e) {
 			return
 		}
 		e.GuhaDelivery = guha.accepts(e)

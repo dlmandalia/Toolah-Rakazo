@@ -27,7 +27,7 @@ use std::{
 };
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
-const BOOK: &str = "Native platform trial";
+const BOOK: &str = "Bullion Booking";
 const PLATFORMS: [&str; 3] = ["Orca", "OpenBot", "Rakazo"];
 fn check(ok: bool, err: &'static str) -> R<()> {
     if ok { Ok(()) } else { Err(err.into()) }
@@ -97,7 +97,25 @@ fn config(root: &Path, file: &str, e: &V) -> R<Option<V>> {
     if !f.try_exists()? {
         return Ok(None);
     }
-    let c = read_json(&f)?;
+    let mut c = read_json(&f)?;
+    if file == "native-broadcast.json" && c["production"] == true {
+        let chat = nonempty(&e["chat_jid"])?;
+        let sender = nonempty(&e["sender"])?;
+        let allowed = read_json(&root.join("production-operators.json"))?;
+        let valid_chat = chat.split_once('@').is_some_and(|(number, server)| {
+            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+                && matches!(server, "g.us" | "s.whatsapp.net" | "lid")
+        });
+        if !valid_chat || !allowed.as_array().is_some_and(|ids| ids.iter().any(|id| id == sender))
+            || !nonempty(&e["id"])?.starts_with(&format!("wa-{chat}-"))
+        {
+            return Ok(None);
+        }
+        // Historical context, reports and corrections use only this conversation and operator.
+        let scope = hash(&format!("{chat}\n{sender}"));
+        c["run"] = json!(format!("{}-{scope}", nonempty(&c["run"])?));
+        return Ok(Some(c));
+    }
     let owner = read_json(&root.join("booking-owner.json"))?;
     let independent = file == "native-broadcast.json" && c["mode"] == "independent";
     if (!independent
@@ -154,7 +172,7 @@ fn enqueue(root: &Path, e: &V) -> R<V> {
     let list = targets(&c)?;
     let independent = c["mode"] == "independent";
     let suite = if independent {
-        json!({"mode":"independent","mixed_reports":true})
+        json!({"mode":"independent","mixed_reports":true,"production":c["production"] == true})
     } else if c["suite"] == true {
         read_json(&root.join("native50.json"))?
     } else {
@@ -482,7 +500,9 @@ fn reported_tokens(root: &Path, run: &str, name: &str, source: &str) -> Option<i
 fn step(root: &Path, d: &Connection, name: &str) -> R<bool> {
     let job=d.query_row("select run,source,event,submitted,receipt,raw,finished,attempt from native_comparison where platform=? and (finished is null or finished not in ('verified','withdrawn','submission_failed')) and source not in (select source_id from stopped_delivery_trials) order by rowid limit 1",[name],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,i64>(7)?))).optional()?;
     let Some((run, id, event, started, receipt, raw, finished, attempt)) = job else {
-        cleanup::prepare(d, name, true)?;
+        if !read_json(&root.join("native-broadcast.json")).is_ok_and(|c| c["production"] == true) {
+            cleanup::prepare(d, name, true)?;
+        }
         return Ok(false);
     };
     let event: V = serde_json::from_str(&event)?;
@@ -507,7 +527,12 @@ fn step(root: &Path, d: &Connection, name: &str) -> R<bool> {
     let mut finished = finished;
     let mut ai_target = String::new();
     if independent && receipt.is_none() && raw.is_none() && attempt == 0 {
-        let decision = local_decision(d, name, &run, &event)?;
+        let decision = local_decision(d, name, &run, &event)?.or_else(|| {
+            (suite["production"] == true).then(|| json!({
+                "action":"ask",
+                "reply":"Please send the party name as listed in the booking Sheet, the quantity, and either the full rate or the premium and MCX rate."
+            }))
+        });
         if decision.is_none() {
             ai_target = cleanup::prepare(d, name, false)?;
         }

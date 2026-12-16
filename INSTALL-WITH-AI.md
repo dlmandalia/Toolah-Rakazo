@@ -1,37 +1,30 @@
-# Install this edition with Antigravity or another AI agent
+# Toolah-Rakazo production
 
-**For an Antigravity install request from this GitHub URL, follow [the specialist trial install and WhatsApp test guide](SPECIALIST-TRIAL.md).** Create all five profiles, use a new Sheet and database, and report actual WhatsApp results.
+This branch installs the live booking service for a dedicated WhatsApp number. It handles supported booking, price-fixing and report requests. It keeps the source-code Modifier and the other specialist workflows on the beta branch.
 
-Give the AI this repository URL. It must access the private repository with an authorized GitHub login. Use the latest prerelease for **this repository** and pick the Windows x64 or Linux x64 archive. Verify its accompanying SHA-256 file before extracting. Use the prebuilt archive on a new server.
+## Start from this URL
 
-## What the installer needs
+If Antigravity receives just this branch URL, install the live booking service on the destination host. Use the matching **v0.1.0** Windows or Linux release from this private repository and verify the archive against its SHA-256 sidecar. Extract it into a separate production folder. Keep the beta package, WhatsApp session and databases separate.
 
-- Python 3.10 or newer and a signed-in Codex CLI with the Google Drive app authorized for Sheets.
-- A Google Sheet shared with edit access to that connected Google account. Ask the user for the URL.
-- Docker and Compose on Linux, or in Ubuntu WSL 2 on Windows, where the installer needs to provision containers. If the host already has the dedicated PostgreSQL libpq service for this edition, the installer detects it. Keep the Google and platform services on the same host account that will run the bot.
-- For a new model account, open the platform sign-in prompt for the account holder. An existing authorized model account can be reused.
-- A dedicated WhatsApp number and an approved booking group. Reuse previously authorized group and owner JIDs if available. Otherwise, the one-time group enrollment message establishes them. The QR links the number.
+1. Get the owner's production Google Sheet URL. Reuse the server's authorized Codex Google Drive connection with edit access to that Sheet. Complete its first-time authorization only if needed.
+2. Start the live service and open its WhatsApp QR in a visible console. Ask the owner to scan it from the dedicated bot number under Linked Devices. The service accepts direct and group conversations after this scan. There is no trial group or enrollment message.
 
-On Windows, run `wsl --list --verbose` before installing Rakazo or using bundled PostgreSQL. If Ubuntu WSL 2 is missing and the server supports it, provision it with `wsl --install -d Ubuntu` from an elevated PowerShell. Complete any Windows-requested reboot and distro initialization, then check `wsl -d Ubuntu --exec docker info` and `wsl -d Ubuntu --exec docker compose version`. A native PostgreSQL libpq service skips the bundled database but does not run the Rakazo application stack.
-
-## Commands
-
-From the extracted archive directory, run these commands under the intended server account. Use the same optional data root for every invocation.
+For installation use Python 3.10 or newer, an authorized Codex CLI with its Google Drive app, and PostgreSQL. A running Docker engine provides a private per-installation database. On Windows that Docker engine runs in Ubuntu WSL 2. If native PostgreSQL is already available, create a new database and restricted login for production, then set up a libpq service and pass `--pg-service`. Reuse existing host approvals and OS prerequisites wherever possible. Do this on the server rather than asking the owner to manually install components.
 
 ```text
-python install.py install --sheet-url "YOUR_WRITABLE_GOOGLE_SHEET_URL"
-python install.py start
-python install.py verify
+python install.py up --sheet-url "OWNER_SUPPLIED_LIVE_GOOGLE_SHEET_URL"
 ```
 
-Run verification after the first approved booking. Keep the start terminal visible so the user can scan the WhatsApp QR under Linked Devices. Existing paired data roots reuse their own session. The installer checks the Sheet before pairing and prepares the three managed tabs with headers. It creates a private PostgreSQL database or uses an edition-specific service profile. The PostgreSQL ownership marker prevents sharing an existing BBMS database between editions.
+The default runtime data directory ends in `-Live`. Use the same root for restarts with `python install.py start`. Run the console or host supervisor under the same account that can access the Google connection and WhatsApp device state. Preserve that data root on restart. The launcher supervises failed workers. After the first scan, arrange host-level auto-start under the same authorized account if the host allows it. The Google connection and WhatsApp link can require reauthorization when credentials expire.
 
-## Platform steps the installing AI can take
+## Live booking access
 
-- **Toolah Rakazo** starts a pinned self-hosted Rakazo stack if the loopback port is free and no external Rakazo credentials were supplied. It generates a restricted local account for its own stack and creates its Booking bot. For a previously installed Rakazo service use an authorized host-local JSON login file via `--rakazo-login`. Configure the model in Rakazo if one is missing.
-- **Toolah Okra** uses the local Orca CLI to create an isolated folder workspace and a Codex booking chat. Connect Codex in Orca first if the host lacks an authorized model. Keep the Orca runtime online on the account running BBMS.
-- **Toolah OpenBot** can use an existing local-script-enabled agent to create its Booking teammate. If no such agent exists, use the OpenBot UI to create a setup agent with an authorized model and enable Local scripts. If more than one setup agent exists, set `TOOLAH_OPENBOT_SEED` to the intended setup agent ID. If OpenBot requires Local scripts approval for the new Booking agent, use its settings and rerun the installer.
+The installer initializes the managed Booking activity, Booking balances and Booking pricing tabs. It also reads the **Booking parties** tab from the supplied Sheet. Use column A for the trading alias, B for the exact ledger party name, and C for an authorized booking operator's international WhatsApp number. Add an operator on an otherwise blank alias row if they may book for multiple parties. Keep that Sheet editable only by trusted administrators. On a fresh Sheet this tab starts empty. Populate party names and operator numbers as business data before accepting bookings, then restart to load them. Do not copy synthetic trades into the Sheet.
 
-Run a safe native prompt in the selected platform before enabling live bookings. Verify the actual WhatsApp reply, the PostgreSQL booking and the Google Sheet row with an approved test trade. Keep the three editions in distinct data roots, use different Sheets and databases, and pair each installation directly.
+Registered senders can send real booking messages directly or from a group containing the bot. The service keeps conversation history, quotes and report access scoped to the original sender and chat. An unregistered number receives an access message. The service asks for missing information without recording a trade. This build uses the Rust booking path and runs independently of the platform's beta AI agents. It does not enable the beta source-modification or specialist routes.
 
-See the README for the explicit platform overrides and optional Guha delivery settings. Booking can be installed before delivery or contact synchronization is configured. This private Rakazo prerelease is for the live Modifier acceptance trial.
+Check startup and PostgreSQL wiring with `python install.py verify`. It does not create a booking. Do not send acceptance or demo bookings through this production installation. Run any acceptance workflow in the separate beta release.
+
+## Beta
+
+[Beta branch](https://github.com/dlmandalia/Toolah-Rakazo/tree/beta) contains the five-role WhatsApp trials. Keep their separately paired listener and data outside production. Promote reviewed changes after their live beta acceptance.
