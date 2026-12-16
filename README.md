@@ -7,7 +7,7 @@ This repository installs one independent WhatsApp booking and delivery edition. 
 ## Prerequisites
 
 - Windows x64 or Linux x64 with Python 3.10 or newer. On Windows, the bundled database uses Docker in WSL 2 under the `Ubuntu` distribution. On Linux it uses local Docker. For an existing PostgreSQL host, install `psql` and configure a dedicated database with a libpq service profile instead.
-- The selected platform installed, signed in, and able to answer a test prompt. The installer takes the existing agent name or ID. OpenBot needs Node.js, the installed `openbot-cli.mjs`, and Local scripts enabled on the selected agent. Orca needs its local CLI and booking session. Rakazo needs the local instance at `127.0.0.1:5173` with a configured model and a restricted local login file.
+- The selected platform installed, signed in, and able to answer a test prompt. Use the [first-run setup](First-run.md) to create or reuse the native bots and record their IDs. OpenBot needs Node.js, the installed `openbot-cli.mjs`, and Local scripts enabled on the selected agent. Orca needs its local CLI and booking session. Rakazo needs the local instance at `127.0.0.1:5173` with a configured model and a restricted local login file.
 - A signed-in Codex CLI with the Google Drive connector authorized for Google Sheets. Share a writable Google Sheet with that connected account. Provide its URL to the installer. A Sheet URL alone does not grant access.
 - A dedicated WhatsApp account and an authorized booking group. The account holder scans the Linked Devices QR. A group owner sends the enrollment challenge if the installer has not already been given the approved group and sender IDs.
 - For Guha delivery, supply a reviewed blank allocation XLSX template matching the layout in [Guha.md](Guha.md), plus a separate approved WhatsApp group and sender. Install Poppler and Tesseract on Linux or inside Windows WSL Ubuntu. Delivery Order issuance is pending.
@@ -17,10 +17,11 @@ Platform setup references: [Orca](https://orca.dev/docs/bots), [OpenBot Local Sc
 
 ## Install and start
 
-Open a local shell in the extracted release or repository directory. Use `python` or `python3`, whichever runs Python 3. Enter the actual Sheet URL and agent ID for this deployment.
+Open a local shell in the extracted release or repository directory. Use `python` or `python3`, whichever runs Python 3. Complete [first-run setup](First-run.md) in the platform and use the resulting local roster with your Sheet URL.
 
 ```text
-python install.py install --sheet-url "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit" --booking-agent "YOUR_AGENT"
+python install.py first-run
+python install.py install --sheet-url "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit" --bot-roster "PATH_TO_ROSTER"
 python install.py start
 python install.py verify
 ```

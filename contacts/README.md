@@ -13,7 +13,7 @@ Run python install.py start --build once from the updated source checkout to bui
     python contacts/contact_sync.py status --dir INSTALLATION_ROOT/contacts
     python contacts/contact_sync.py lookup --dir INSTALLATION_ROOT/contacts --tag "North"
 
-Create a dedicated Contact Sync bot in your installed Orca, OpenBot, or Rakazo workspace and load [the skill](SKILL.md). Give it the installation root and allow only the three local commands above. Rakazo on a separate host or in a restricted container needs an owner-configured bridge for those commands. The bot queues the job, and the scheduler runs gogcli outside the model. No Google consent is performed by the installer.
+Use the dedicated Contact Sync bot from [first-run setup](../First-run.md) with [the skill](SKILL.md). Give it the installation root and allow only the three local commands above. Rakazo on a separate host or in a restricted container needs an owner-configured bridge for those commands. The bot queues the job, and the scheduler runs gogcli outside the model. No Google consent is performed by the installer.
 
 Booking shorthand and Guha delivery use the local contact lookup. Ask for the legal company when a tag is unfamiliar or shared. Booking keeps an ambiguous shorthand order as a draft. For other workflows, the agent can run lookup first and use the returned legal ledger name.
 
