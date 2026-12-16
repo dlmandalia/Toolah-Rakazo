@@ -1,0 +1,17 @@
+/bin/
+target/
+__pycache__/
+runtime/
+whatsapp/
+training/
+server.json
+party-forms.json
+rakazo-login.json
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.env
+*.xlsx
+*.zip
+*.tar.gz
