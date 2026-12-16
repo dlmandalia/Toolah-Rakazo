@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from first_run import plan, validate_roster
+
 
 PACKAGE = Path(__file__).resolve().parent
 PLATFORM = (PACKAGE / "platform.txt").read_text().strip()
@@ -116,17 +118,23 @@ def database(cfg, env, verify=False):
 
 
 def prepare(args, root, config_path):
+    bots = validate_roster(read(Path(args.bot_roster).expanduser()), PLATFORM) if args.bot_roster else None
+    if bots and args.booking_agent:
+        raise RuntimeError("Pass --bot-roster or --booking-agent, not both.")
     if config_path.exists():
         cfg = read(config_path)
         if args.sheet_url and args.sheet_url != cfg.get("sheetUrl"):
             raise RuntimeError("Use another data root for a different Sheet.")
+        if bots:
+            if cfg.get("nativeBots") != bots:
+                raise RuntimeError("This installation has a different bot setup. Use a fresh data root for first-run testing.")
         return cfg
     if not args.sheet_url or not SHEET.fullmatch(args.sheet_url):
         raise RuntimeError("Supply a writable Google Sheets URL with --sheet-url.")
     suffix = secrets.token_hex(6)
     cfg = {"sheetUrl":args.sheet_url, "installationId":suffix,
            "pgContainer":f"bbms-{PLATFORM.lower()}-{suffix}", "pgService":args.pg_service,
-           "codex":args.codex, "platformCli":args.platform_cli, "bookingAgent":args.booking_agent,
+           "codex":args.codex, "platformCli":args.platform_cli, "bookingAgent":bots["booking"] if bots else args.booking_agent,
            "workspace":args.workspace, "loginFile":args.rakazo_login,
            "bookingChat":args.booking_chat,"bookingOwner":args.booking_owner,
            "allowGroupMembers":args.allow_group_members,
@@ -134,6 +142,8 @@ def prepare(args, root, config_path):
            "deliveryGroup":args.delivery_group,"deliveryGroupSize":args.delivery_group_size,
            "allocationTemplate":args.allocation_template}
     cfg["edition"] = PLATFORM
+    if bots:
+        cfg["nativeBots"] = bots
     write(config_path, cfg)
     return cfg
 
@@ -147,7 +157,11 @@ def validate(cfg):
     if not SHEET.fullmatch(cfg["sheetUrl"]):
         raise RuntimeError("Invalid Sheet URL.")
     if not cfg.get("bookingAgent"):
-        raise RuntimeError("Provide the authorized platform agent ID or name with --booking-agent.")
+        raise RuntimeError("Run first-run and supply --bot-roster, or use --booking-agent for an existing bot.")
+    if "nativeBots" in cfg:
+        bots = validate_roster({"edition": cfg["edition"], "bots": cfg["nativeBots"]}, PLATFORM)
+        if bots["booking"] != cfg["bookingAgent"]:
+            raise RuntimeError("The saved roster does not match the configured Booking agent.")
     if PLATFORM == "OpenBot":
         need("node")
         if not cfg.get("platformCli") or not Path(cfg["platformCli"]).is_file():
@@ -175,7 +189,9 @@ def runtime(args, root, cfg):
     where.mkdir(exist_ok=True)
     state = root / "whatsapp"
     state.mkdir(exist_ok=True)
-    binaries = PACKAGE / "bin" if executable(PACKAGE / "bin", "bullion-native").is_file() else root / "bin"
+    binaries = root / "bin"
+    if not executable(binaries, "bullion-native").is_file() and executable(PACKAGE / "bin", "bullion-native").is_file():
+        binaries = PACKAGE / "bin"
     if args.action == "verify" and not executable(binaries, "bullion-native").is_file():
         raise RuntimeError("Install binaries before running verification.")
     if args.action != "verify" and (args.build or not executable(binaries, "bullion-native").is_file()):
@@ -274,6 +290,13 @@ COMMIT;
         listener += ["-guha-trial",adapter_config,"-verify-private-group",cfg["deliveryGroup"],"-verify-group-size",str(cfg["deliveryGroupSize"])]
     workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
     workers["whatsapp"] = listener
+    contacts_cfg = root / "contacts-config.json"
+    contacts_dir = root / "contacts"
+    if contacts_cfg.is_file():
+        contacts_dir.mkdir(mode=0o700, exist_ok=True)
+        env["BULLION_CONTACTS_FILE"] = str(contacts_dir / "contacts.json")
+        workers["contacts"] = [sys.executable, PACKAGE / "contacts/contact_sync.py", "watch",
+                               "--dir", contacts_dir, "--config", contacts_cfg]
     children = {}
     restarts = {name:0 for name in workers}
 
@@ -297,6 +320,10 @@ COMMIT;
                 if time.monotonic()-started >= 60:
                     restarts[name] = 0
                 if restarts[name] >= 3:
+                    if name == "contacts":
+                        print(f"Optional contacts worker stopped. Check {where / 'contacts.log'}.", flush=True)
+                        del children[name]
+                        continue
                     raise RuntimeError(f"{name} failed repeatedly. Check {where}.")
                 if name == "whatsapp" and not (state/"dedicated-device.db").exists():
                     raise RuntimeError("WhatsApp pairing failed before saving a session.")
@@ -321,16 +348,22 @@ COMMIT;
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action",choices=["install","start","verify"])
+    ap.add_argument("action",choices=["first-run","install","start","verify"])
     default_root = Path(os.environ.get("LOCALAPPDATA",Path.home())) if WINDOWS else Path.home()/".local/state"
     ap.add_argument("--root",type=Path,default=default_root/SLUG)
     for key in ("sheet-url","pg-service","platform-cli","booking-agent","workspace","rakazo-login","booking-chat","booking-owner","delivery-chat","delivery-sender","delivery-group","allocation-template"):
         ap.add_argument("--"+key)
+    ap.add_argument("--bot-roster", type=Path)
     ap.add_argument("--delivery-group-size",type=int,default=2)
     ap.add_argument("--codex",default="codex")
     ap.add_argument("--allow-group-members",action="store_true")
     ap.add_argument("--build",action="store_true")
     args = ap.parse_args()
+    if args.action == "first-run":
+        print(json.dumps(plan(PLATFORM), ensure_ascii=False, indent=2))
+        return
+    if args.bot_roster and args.action != "install":
+        ap.error("--bot-roster is only accepted by install")
     root = args.root.expanduser().resolve()
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     path = root / "server.json"

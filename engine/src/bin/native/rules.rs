@@ -703,6 +703,17 @@ pub fn validate(
         )
         .into());
     }
+    // A fallback can use prior quoted terms. Conflicting names in that evidence
+    // must not turn into a purchase shortcut or an AI-selected ledger party.
+    if let Some(question) = crate::fast::contact_question(s(&event["text"]), !s(&event["quoted_id"]).is_empty()) {
+        return Ok(question);
+    }
+    if matches!(s(&o["action"]), "book" | "fix") && evidence_turns(c).iter()
+        .filter_map(|turn| turn["customer"].as_str())
+        .any(|text| crate::fast::contact_question(text, true).is_some())
+    {
+        return Ok(json!({"action":"ask","reply":"Please resend this booking with one exact legal company and the agreed terms."}));
+    }
     // Only the validator may attach trusted outcomes, pricing, or snapshots.
     for key in ["committed_change", "pricing", "snapshot", "source"] {
         o.as_object_mut().ok_or(Invalid)?.remove(key);

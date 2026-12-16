@@ -256,8 +256,19 @@ pub fn command_requests(text: &str) -> Result<Vec<Request>> {
                     .context("quantity too large")?;
             }
             let key = normalize(&name);
+            let party = match crate::contact_directory::lookup(&key) {
+                crate::contact_directory::Match::Unique(legal) => {
+                    if let Some(current) = FORMS.get(&key) {
+                        ensure!(current.eq_ignore_ascii_case(&legal), "which exact delivery company should I use for {name}?");
+                    }
+                    legal
+                }
+                crate::contact_directory::Match::Ambiguous(names) =>
+                    bail!("which exact delivery company should I use for {name}? Matches: {}", names.join(", ")),
+                crate::contact_directory::Match::Missing => FORMS.get(&key).cloned().unwrap_or(name),
+            };
             Ok(Request {
-                party: FORMS.get(&key).cloned().unwrap_or(name),
+                party,
                 kg: kg(amount),
             })
         })

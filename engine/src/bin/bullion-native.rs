@@ -2,6 +2,8 @@
 mod cleanup;
 #[path = "shared/confirmation.rs"]
 mod confirmation;
+#[path = "../contact_directory.rs"]
+mod contact_directory;
 #[path = "native/fast.rs"]
 mod fast;
 #[path = "native/platform.rs"]
@@ -388,6 +390,20 @@ fn local_decision(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<
         ));
     }
     let text = s(&event["text"]).to_lowercase();
+    if text.trim() == "sync now" && let Some(file) = env::var_os("BULLION_CONTACTS_FILE") {
+        let root = env::var_os("BULLION_ROOT").ok_or("Missing booking runtime")?;
+        let scope = read_json(&PathBuf::from(root).join("booking-owner.json"))?;
+        if event["sender"] != scope["owner"] || rules::thread_key(event) != s(&scope["group"]) {
+            return Ok(Some(json!({"action":"hold","reply":"Only the booking group owner can request a contacts refresh."})));
+        }
+        let snapshot = PathBuf::from(file);
+        let directory = snapshot.parent().ok_or("Missing contacts directory")?;
+        fs::OpenOptions::new().create(true).write(true).open(directory.join("sync-request"))?;
+        return Ok(Some(json!({"action":"hold","reply":"Contact sync requested. Check Contact Sync status for the result."})));
+    }
+    if let Some(question) = fast::contact_question(&text, !s(&event["quoted_id"]).is_empty()) {
+        return Ok(Some(question));
+    }
     if let Some(change) = trade_change::decide(d, name, run, event)? {
         return Ok(Some(change));
     }
@@ -636,7 +652,7 @@ fn step(root: &Path, d: &Connection, name: &str) -> R<bool> {
         receipt != "submitting",
         "Orca submission acknowledgement requires reconciliation",
     )?;
-    let (o, finished) = if let Some(raw) = raw {
+    let (mut o, finished) = if let Some(raw) = raw {
         (
             serde_json::from_str(&raw)?,
             finished.ok_or("answer missing finish time")?,
@@ -723,6 +739,13 @@ fn step(root: &Path, d: &Connection, name: &str) -> R<bool> {
     let result = match recorded_outcome(d, name, &payload, &receipt)? {
         Some(saved) => saved,
         None => {
+            if matches!(s(&o["action"]), "book" | "fix" | "purchase_fix" | "trade_change")
+                && let Some(question) = fast::contact_question(s(&event["text"]), !s(&event["quoted_id"]).is_empty())
+            {
+                o = question;
+                d.execute("update native_comparison set raw=? where run=? and platform=? and source=?",
+                          params![o.to_string(),run,name,id])?;
+            }
             let mut computed = rules::outcome(root, name, &ctx, &o)?;
             if let Some(day) = o
                 .get("delivery_day")
