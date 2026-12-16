@@ -175,7 +175,9 @@ def runtime(args, root, cfg):
     where.mkdir(exist_ok=True)
     state = root / "whatsapp"
     state.mkdir(exist_ok=True)
-    binaries = PACKAGE / "bin" if executable(PACKAGE / "bin", "bullion-native").is_file() else root / "bin"
+    binaries = root / "bin"
+    if not executable(binaries, "bullion-native").is_file() and executable(PACKAGE / "bin", "bullion-native").is_file():
+        binaries = PACKAGE / "bin"
     if args.action == "verify" and not executable(binaries, "bullion-native").is_file():
         raise RuntimeError("Install binaries before running verification.")
     if args.action != "verify" and (args.build or not executable(binaries, "bullion-native").is_file()):
@@ -274,6 +276,13 @@ COMMIT;
         listener += ["-guha-trial",adapter_config,"-verify-private-group",cfg["deliveryGroup"],"-verify-group-size",str(cfg["deliveryGroupSize"])]
     workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
     workers["whatsapp"] = listener
+    contacts_cfg = root / "contacts-config.json"
+    contacts_dir = root / "contacts"
+    if contacts_cfg.is_file():
+        contacts_dir.mkdir(mode=0o700, exist_ok=True)
+        env["BULLION_CONTACTS_FILE"] = str(contacts_dir / "contacts.json")
+        workers["contacts"] = [sys.executable, PACKAGE / "contacts/contact_sync.py", "watch",
+                               "--dir", contacts_dir, "--config", contacts_cfg]
     children = {}
     restarts = {name:0 for name in workers}
 
@@ -297,6 +306,10 @@ COMMIT;
                 if time.monotonic()-started >= 60:
                     restarts[name] = 0
                 if restarts[name] >= 3:
+                    if name == "contacts":
+                        print(f"Optional contacts worker stopped. Check {where / 'contacts.log'}.", flush=True)
+                        del children[name]
+                        continue
                     raise RuntimeError(f"{name} failed repeatedly. Check {where}.")
                 if name == "whatsapp" and not (state/"dedicated-device.db").exists():
                     raise RuntimeError("WhatsApp pairing failed before saving a session.")

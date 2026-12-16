@@ -15,3 +15,9 @@ rakazo-login.json
 *.xlsx
 *.zip
 *.tar.gz
+
+# Local contact configuration and snapshots
+contacts-config.json
+contacts.json
+sync-status.json
+sync-request

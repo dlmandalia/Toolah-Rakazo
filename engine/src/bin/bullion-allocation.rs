@@ -3,6 +3,8 @@
 mod packing;
 #[path = "allocation/pdf.rs"]
 mod pdf;
+#[path = "../contact_directory.rs"]
+mod contact_directory;
 #[path = "allocation/planner.rs"]
 mod planner;
 #[path = "allocation/whatsapp_trial.rs"]

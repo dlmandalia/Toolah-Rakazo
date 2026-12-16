@@ -857,8 +857,23 @@ pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>>
     text = refer.replace(&text, "").into_owned();
     text = new.replace(&text, "").into_owned();
     let shorthand = premium_shorthand(&text);
+    let mut alternatives = Vec::new();
     let party = match &shorthand {
-        Some((label, body)) => FORMS.get(*label).map(|p| (p.clone(), body.clone())),
+        Some((label, body)) => match crate::contact_directory::lookup(label) {
+            crate::contact_directory::Match::Unique(party) => {
+                if let Some(static_name) = FORMS.get(*label).filter(|name| !name.eq_ignore_ascii_case(&party)) {
+                    alternatives.extend([static_name.clone(), party]);
+                    None
+                } else {
+                    Some((party, body.clone()))
+                }
+            }
+            crate::contact_directory::Match::Ambiguous(names) => {
+                alternatives = names;
+                None
+            }
+            crate::contact_directory::Match::Missing => FORMS.get(*label).map(|p| (p.clone(), body.clone())),
+        },
         None => locate(&text),
     };
     let scope = [run, name, &thread, sender];
@@ -870,7 +885,12 @@ pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>>
         let answer = text.trim_end_matches(['.', '!']);
         let answer = re!(r"^(?:please use |use |party\s*[:=]\s*|party is )").replace(answer, "");
         let answer = answer.trim().trim_end_matches(" ki");
-        let Some(party) = FORMS.get(answer) else {
+        let party = match crate::contact_directory::lookup(answer) {
+            crate::contact_directory::Match::Unique(name) if name.eq_ignore_ascii_case(answer) => Some(name),
+            crate::contact_directory::Match::Missing => FORMS.get(answer).cloned(),
+            _ => None,
+        };
+        let Some(party) = party else {
             return Ok(Some(json!({"action":"ask","reply":"Please reply to the original question with the party’s exact ledger name."})));
         };
         resolves = Some(source.clone());
@@ -883,7 +903,10 @@ pub fn propose(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<V>>
             return Ok(Some(json!({"action":"ask","reply":"Is this a new booking? Send the order as a new message so I can record it separately."})));
         }
         if party.is_none() {
-            return Ok(Some(json!({"action":"ask","reply":format!("Which ledger party should I use for *{}*?",label.to_uppercase()),"_slot":"booking_party","_draft":body})));
+            let choices = if alternatives.is_empty() { String::new() } else {
+                format!(" Matching companies: {}.", alternatives.join(", "))
+            };
+            return Ok(Some(json!({"action":"ask","reply":format!("Which ledger party should I use for *{}*?{choices}",label.to_uppercase()),"_slot":"booking_party","_draft":body})));
         }
     }
     if !quote.is_empty() && open.len() != 1 && !(separate && shorthand.is_some()) {

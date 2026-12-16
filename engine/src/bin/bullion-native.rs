@@ -2,6 +2,8 @@
 mod cleanup;
 #[path = "shared/confirmation.rs"]
 mod confirmation;
+#[path = "../contact_directory.rs"]
+mod contact_directory;
 #[path = "native/fast.rs"]
 mod fast;
 #[path = "native/platform.rs"]
@@ -388,6 +390,17 @@ fn local_decision(d: &Connection, name: &str, run: &str, event: &V) -> R<Option<
         ));
     }
     let text = s(&event["text"]).to_lowercase();
+    if text.trim() == "sync now" && let Some(file) = env::var_os("BULLION_CONTACTS_FILE") {
+        let root = env::var_os("BULLION_ROOT").ok_or("Missing booking runtime")?;
+        let scope = read_json(&PathBuf::from(root).join("booking-owner.json"))?;
+        if event["sender"] != scope["owner"] || rules::thread_key(event) != s(&scope["group"]) {
+            return Ok(Some(json!({"action":"hold","reply":"Only the booking group owner can request a contacts refresh."})));
+        }
+        let snapshot = PathBuf::from(file);
+        let directory = snapshot.parent().ok_or("Missing contacts directory")?;
+        fs::OpenOptions::new().create(true).write(true).open(directory.join("sync-request"))?;
+        return Ok(Some(json!({"action":"hold","reply":"Contact sync requested. Check Contact Sync status for the result."})));
+    }
     if let Some(change) = trade_change::decide(d, name, run, event)? {
         return Ok(Some(change));
     }

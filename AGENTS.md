@@ -10,3 +10,5 @@ For owner-requested Rust changes, use [Modifier.md](Modifier.md). It contains th
 4. Start the installation with `python install.py start`. Keep its terminal visible for WhatsApp pairing. The account holder scans the QR and sends the group enrollment challenge when shown. If Google or the native platform needs consent, have the account holder complete the provider’s sign-in in its own UI.
 5. Perform the README acceptance checks in test groups. Confirm that a fresh booking created one row, a quoted MCX reply updated that trade, a report did not change a trade, and the Sheet agrees with PostgreSQL. If Guha is configured, verify one test delivery too. Keep monitoring until all workers respond and verification passes.
 6. Report what is live, which database and Sheet were verified, and any missing authorization or failed check. Do not claim a live cutover from a dry run. Do not request a session export or ask for a QR to be pasted into chat.
+
+If requested, follow the [optional Contact Sync setup](contacts/README.md). Ask the installing user to complete read-only Google sign-in on their host.

@@ -1,0 +1,7 @@
+{
+  "account": "contacts@example.invalid",
+  "companies": [
+    {"id":"demo-north","legalName":"Demo North Metals Ltd","tags":["Demo Counter","North"],"googleContact":"people/SYNTHETIC_NORTH","approvedWhatsApp":"+12025550101"},
+    {"id":"demo-south","legalName":"Demo South Metals Ltd","tags":["Demo Counter","South"],"googleContact":"people/SYNTHETIC_SOUTH","approvedWhatsApp":"+12025550102"}
+  ]
+}

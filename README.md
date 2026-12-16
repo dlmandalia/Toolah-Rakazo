@@ -10,7 +10,7 @@ This repository installs one independent WhatsApp booking and delivery edition. 
 - The selected platform installed, signed in, and able to answer a test prompt. The installer takes the existing agent name or ID. OpenBot needs Node.js, the installed `openbot-cli.mjs`, and Local scripts enabled on the selected agent. Orca needs its local CLI and booking session. Rakazo needs the local instance at `127.0.0.1:5173` with a configured model and a restricted local login file.
 - A signed-in Codex CLI with the Google Drive connector authorized for Google Sheets. Share a writable Google Sheet with that connected account. Provide its URL to the installer. A Sheet URL alone does not grant access.
 - A dedicated WhatsApp account and an authorized booking group. The account holder scans the Linked Devices QR. A group owner sends the enrollment challenge if the installer has not already been given the approved group and sender IDs.
-- For Guha delivery, supply a reviewed blank allocation XLSX template matching the layout in [Guha.md](Guha.md), plus a separate approved WhatsApp group and sender. Install Poppler and Tesseract on Linux or inside Windows WSL Ubuntu. Delivery Order issuance and contact synchronization are pending features.
+- For Guha delivery, supply a reviewed blank allocation XLSX template matching the layout in [Guha.md](Guha.md), plus a separate approved WhatsApp group and sender. Install Poppler and Tesseract on Linux or inside Windows WSL Ubuntu. Delivery Order issuance is pending.
 - A release archive contains the platform-specific binaries when available. For a source checkout, have Rust, Cargo, Go 1.26.4 or newer, and a native C compiler on PATH. The installer builds locally when binaries are missing.
 
 Platform setup references: [Orca](https://orca.dev/docs/bots), [OpenBot Local Scripts](https://github.com/nightly-labs/openbot/blob/main/docs/automation.md), [Rakazo self-hosting](https://rakazo.com/docs/self-host/).
@@ -49,3 +49,7 @@ Scan the QR under **WhatsApp → Linked Devices**. If the listener prints an enr
 4. If Guha is enabled, send a synthetic packing list and authorized delivery request in its group. Reconcile the allocations and review the workbook and proforma results before using delivery on live bookings.
 
 Only after those checks should you move an existing number from another listener. Separate installations must retain separate data roots, database destinations, and writable Sheets. Keep the old data root for rollback and reconcile the last confirmed transaction before switching listeners.
+
+## Optional Contact Sync
+
+[Set up daily Google Contacts sync and the Sync now skill](contacts/README.md). Each installer needs one read-only Google sign-in on the host.
