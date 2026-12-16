@@ -16,7 +16,7 @@ PACKAGE = Path(__file__).resolve().parent
 PLATFORM = (PACKAGE / "platform.txt").read_text().strip()
 SLUG = {"Orca": "Toolah-Okra", "OpenBot": "Toolah-OpenBot", "Rakazo": "Toolah-Rakazo"}[PLATFORM]
 WINDOWS = os.name == "nt"
-NAMES = ["bullion-demo", "bullion-native", "bullion-sinks", "bullion-router", "bullion-documents", "bullion-allocation"]
+NAMES = ["bullion-demo", "bullion-native", "bullion-sinks", "bullion-router", "bullion-documents", "bullion-allocation", "bullion-measure"]
 GROUP = re.compile(r"[0-9]+@g\.us")
 SENDER = re.compile(r"[0-9]+(?::[0-9]+)?@(lid|s\.whatsapp\.net)")
 SHEET = re.compile(r"https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{25,100})(?:[/?#].*)?")
@@ -94,11 +94,17 @@ def database(cfg, env, verify=False):
             raise RuntimeError("The PostgreSQL volume belongs to a different installation.")
         if v.returncode:
             command([*options, "volume", "create", "--label", f"{label}={identity}", volume], stdout=subprocess.DEVNULL)
-        # Passing the password through stdin keeps it out of the process argument list.
-        input_env = f"POSTGRES_PASSWORD={secrets.token_urlsafe(32)}\nPOSTGRES_DB=bullion_trial\n".encode()
-        command([*options,"run","-d","--name",container,"--label",f"{label}={identity}",
-                 "--network","none","--restart","unless-stopped","--mount",f"type=volume,source={volume},target=/var/lib/postgresql/data",
-                 "--env-file","/dev/stdin","postgres:16"], input=input_env, stdout=subprocess.DEVNULL)
+        password = secrets.token_urlsafe(32)
+        create = ["run","-d","--name",container,"--label",f"{label}={identity}",
+                  "--network","none","--restart","unless-stopped","--mount",f"type=volume,source={volume},target=/var/lib/postgresql/data",
+                  "--env","POSTGRES_PASSWORD","--env","POSTGRES_DB=bullion_trial","postgres:16"]
+        if WINDOWS:
+            # Read the secret inside WSL. Its Docker client can then inherit it
+            # without needing to reopen the Windows stdin pipe as a Linux file.
+            shell = 'IFS= read -r POSTGRES_PASSWORD && export POSTGRES_PASSWORD && exec docker "$@"'
+            command([*options[:-1],"bash","-c",shell,"bbms",*create], input=(password+"\n").encode(), stdout=subprocess.DEVNULL)
+        else:
+            command([*options,*create], env={**os.environ,"POSTGRES_PASSWORD":password}, stdout=subprocess.DEVNULL)
     for _ in range(2 if verify else 60):
         if subprocess.run([*options,"exec",container,"pg_isready","-q","-h","127.0.0.1","-U","postgres","-d","bullion_trial"]).returncode == 0:
             break
@@ -225,6 +231,8 @@ COMMIT;
     pin = root / "enrollment.json"
     adapter = executable(binaries,"bullion-whatsapp")
     if not pin.exists():
+        if args.action == "verify":
+            raise RuntimeError("Start WhatsApp once before running verification.")
         if cfg.get("bookingChat"):
             write(pin, {"chat":cfg["bookingChat"],"sender":cfg["bookingOwner"]})
         elif args.action == "start":
