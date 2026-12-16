@@ -1,5 +1,7 @@
 # Toolaah BBMS
 
+**For an Antigravity install request from this GitHub URL, follow [the specialist trial install and WhatsApp test guide](SPECIALIST-TRIAL.md).** Create all five profiles, use a new Sheet and database, and report actual WhatsApp results.
+
 Start with [Install this edition with an AI](INSTALL-WITH-AI.md) for the Sheet URL setup, automatic agent creation and WhatsApp pairing. The flags below cover explicit account and agent overrides.
 
 This repository installs one independent WhatsApp booking and delivery edition. `platform.txt` identifies the edition. Each installation owns its WhatsApp linked-device session, queue, PostgreSQL database, Sheet configuration, and local files.

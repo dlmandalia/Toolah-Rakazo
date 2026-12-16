@@ -248,7 +248,8 @@ def setup_rakazo(root, cfg, brief, write):
     def rpc(endpoint, body):
         return api("/rpc/bots/" + endpoint, {"json": body})["json"]
 
-    name = "Toolah Booking " + cfg["installationId"]
+    title = "Sugriva · Sales Booking " if cfg.get("specialistsTrial") else "Toolah Booking "
+    name = title + cfg["installationId"]
     bots = rpc("list", {})
     if isinstance(bots, dict):
         bots = bots["bots"]

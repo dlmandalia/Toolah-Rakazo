@@ -108,7 +108,8 @@ fn queue_mark(db: &Connection, chat: &str, sender: &str) -> Result<Option<Value>
         select r.chat,r.sender,r.id,r.body,r.ack_id,q.shown,q.retry_at,
         row_number() over(partition by r.chat order by r.rowid)-1 as wanted,r.rowid as seq
         from replies r join queue_reactions q using(chat,sender,id)
-        where r.stage!='done' and (?1='' or r.chat=?1)
+        where r.stage!='done' and not (r.stage='reply' and r.decision='modifier')
+        and (?1='' or r.chat=?1)
     ) where (?2='' or sender=?2) and retry_at<=?3 order by seq";
     let mut stmt = db.prepare(sql)?;
     let mut rows = stmt.query(params![chat, sender, millis() / 1000])?;
@@ -265,6 +266,7 @@ fn next(root: &Path, db: &Connection, v: &Value) -> Result<Value> {
         and (not exists(select 1 from queue_reactions q where q.chat=r.chat and q.sender=r.sender and q.id=r.id)
           or not exists(select 1 from replies older join queue_reactions q using(chat,sender,id)
             where older.chat=r.chat and older.stage!='done' and older.rowid<r.rowid
+            and not (older.stage='reply' and older.decision='modifier')
             and (?4!='process' or older.stage in ('received','process'))))
       order by rowid limit 1",params![chat,sender,millis()/1000,lane],|r|Ok(json!({"chat":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"id":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"stage":r.get::<_,String>(4)?,"decision":r.get::<_,String>(5)?,"ack_id":r.get::<_,String>(6)?,"reaction_id":r.get::<_,String>(7)?,"reply_id":r.get::<_,String>(8)?,"countdown":r.get::<_,bool>(9)?}))).optional()?;
     let Some(mut job) = row else {
@@ -273,6 +275,7 @@ fn next(root: &Path, db: &Connection, v: &Value) -> Result<Value> {
     job["body"] = serde_json::from_str(string(&job, "body")?)?;
     let stage = string(&job, "stage")?;
     let decision = string(&job, "decision")?;
+    let modifier = decision == "modifier";
     let mut action = match stage {
         "received" if job["countdown"] == true || lane == "process" => json!({"kind":"process"}),
         "received" => json!({"kind":"ack","text":"👀","message_id":job["ack_id"]}),
@@ -285,7 +288,7 @@ fn next(root: &Path, db: &Connection, v: &Value) -> Result<Value> {
         }
         _ => return Err("Unknown reply stage".into()),
     };
-    if stage == "reply" && decision == "trial" {
+    if stage == "reply" && matches!(decision, "trial" | "modifier") {
         trial_action(root, &job, &mut action)?;
         if action["kind"] == "finished" && job["countdown"] == true {
             let emoji = final_reaction(root, &job)?;
@@ -312,7 +315,7 @@ fn next(root: &Path, db: &Connection, v: &Value) -> Result<Value> {
                 job["body"]["_queued_at_ms"].as_i64(),
                 None,
                 Some(millis() as i64),
-                (job["body"]["guha_delivery"] == true).then_some(0),
+                (job["body"]["guha_delivery"] == true || modifier).then_some(0),
             );
             action["text"] = json!(format!("{body}{footer}"));
         }
@@ -395,7 +398,7 @@ fn complete(root: &Path, db: &Connection, v: &Value) -> Result<()> {
     let next = match stage {
         "received" if decision.is_empty() => "process",
         "received" | "process" => match decision {
-            "trial" => "reply",
+            "trial" | "modifier" => "reply",
             "booked" | "fixed" | "review" | "ignored" => "reaction",
             s if s.starts_with("say:") => "reply",
             _ => {
@@ -404,7 +407,7 @@ fn complete(root: &Path, db: &Connection, v: &Value) -> Result<()> {
             }
         },
         "reaction" if decision != "ignored" => "reply",
-        "reply" if decision == "trial" => {
+        "reply" if matches!(decision, "trial" | "modifier") => {
             if let Some(platform) = v["platform"].as_str() {
                 if !PLATFORMS.contains(&platform) {
                     return Err("Unknown trial platform".into());
@@ -483,6 +486,30 @@ pub fn run(root: &Path, path: &str, action: &str) -> Result<Value> {
 #[cfg(test)]
 mod quote_tests {
     use super::*;
+    #[test]
+    fn pending_modifier_does_not_block_next_message() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        initialize(&db)?;
+        db.execute(
+            "insert into replies(chat,sender,id,body,stage,decision,ack_id,reaction_id,reply_id,due)
+             values('group','owner','approval','{}','reply','modifier','a','m','r',?)",
+            [millis() / 1000 + 60],
+        )?;
+        db.execute(
+            "insert into replies(chat,sender,id,body,ack_id,reaction_id,reply_id)
+             values('group','owner','next','{}','a2','m2','r2')",
+            [],
+        )?;
+        db.execute(
+            "insert into queue_reactions(chat,sender,id,shown)
+             values('group','owner','approval','⚙️'),('group','owner','next','⚙️')",
+            [],
+        )?;
+        let result = next(Path::new("runtime"), &db, &json!({"chat":"group","sender":"owner"}))?;
+        assert_eq!(result["id"], "next");
+        assert_eq!(result["action"]["kind"], "process");
+        Ok(())
+    }
     #[test]
     fn delivery_processing_runs_ahead_of_slow_sends_in_order() -> Result<()> {
         let db = Connection::open_in_memory()?;

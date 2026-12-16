@@ -759,12 +759,31 @@ pub fn reconcile_trial_trades(root: &Path, run: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn initialize(root: &Path) -> Result<()> {
+pub fn initialize(root: &Path, trial: bool) -> Result<()> {
     let cfg = config(&root.join("sheet-writer-settings.json"))?;
     let ids = sheet_ids(root)?;
     let mut sheet = Connector::open(&cfg)?;
     for id in ids.as_object().context("missing configured Sheets")?.values() {
-        ensure_tabs(&mut sheet, id.as_str().context("invalid configured Sheet ID")?)?;
+        let id = id.as_str().context("invalid configured Sheet ID")?;
+        if trial {
+            let meta = sheet.call("get_spreadsheet_metadata", json!({"spreadsheet_id":id}))?;
+            let tabs = meta["sheets"].as_array().context("missing Sheet tab metadata")?;
+            ensure!(tabs.iter().all(|tab| {
+                tab["properties"]["title"].as_str().is_some_and(|title|
+                    ["Sheet1", EVENT.0, DEAL.0, PRICE.0].contains(&title))
+            }), "Use a separate blank trial Sheet. This workbook contains other tabs.");
+            if tabs.iter().any(|tab| tab["properties"]["title"] == "Sheet1") {
+                let values = sheet.call("get_spreadsheet_range", json!({
+                    "spreadsheet_id":id,"sheet_name":"Sheet1","range":"'Sheet1'!A1:Z1000",
+                    "value_render_option":"FORMULA"
+                }))?;
+                ensure!(values["range"].as_str().is_some_and(|v| v.starts_with("Sheet1!") || v.starts_with("'Sheet1'!"))
+                    && values["values"].as_array().is_none_or(|rows| rows.iter().all(|row|
+                        row.as_array().is_some_and(|cells| cells.iter().all(|cell| cell.as_str() == Some("") || cell.is_null())))),
+                    "Use a separate blank trial Sheet. Sheet1 is occupied or could not be verified.");
+            }
+        }
+        ensure_tabs(&mut sheet, id)?;
     }
     Ok(())
 }

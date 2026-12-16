@@ -1,4 +1,6 @@
 use super::*;
+#[path = "modifier.rs"]
+mod modifier;
 fn scoped(root: &Path, e: &Value) -> Result<Option<Value>> {
     let cfg = config(root, "booking-owner.json")?;
     let id = string(e, "id")?;
@@ -18,11 +20,14 @@ fn is_owner(cfg: &Value, sender: &str) -> bool {
 }
 
 pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
+    if let Some(response) = modifier::request(root, event)? { return Ok(Some(response)); }
     let text = string(event, "text")?;
     let (role, request) = if let Some(s) = text.strip_prefix("Modifier:") {
         ("modifier", s)
     } else if let Some(s) = text.strip_prefix("Guha review:") {
         ("delivery", s)
+    } else if let Some(s) = text.strip_prefix("Nala:") {
+        ("nala", s)
     } else if let Some(s) = text.strip_prefix("File Processing:") {
         ("files", s)
     } else if text == "PDF attachment"
@@ -43,14 +48,16 @@ pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
     let owner = config(root, "booking-owner.json")?;
     let id = string(event, "id")?;
     let in_scope = if role == "delivery" {
-        event["guha_delivery"] == true
+        (service["guha_booking_review"] == true
+            && event["chat_jid"] == owner["group"] && group(id, &owner["group"]))
+        || (event["guha_delivery"] == true
             && config(root, "delivery-groups.json")?
                 .as_array()
                 .is_some_and(|groups| {
                     groups
                         .iter()
                         .any(|chat| event["chat_jid"] == *chat && group(id, chat))
-                })
+                }))
     } else {
         event["chat_jid"] == owner["group"] && group(id, &owner["group"])
     };
@@ -59,6 +66,7 @@ pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
     }
     let say = |text: &str| Some(json!({"status":"handled","group_response":format!("say:{text}")}));
     if event["edited"] == true
+        || event["forwarded"] == true
         || !event["sender"]
             .as_str()
             .is_some_and(|sender| is_owner(&owner, sender))
@@ -72,7 +80,7 @@ pub fn role_request(root: &Path, event: &Value) -> Result<Option<Value>> {
         return Ok(say("Please send a short request after the role name."));
     }
     if (role == "files" && (event["media"] != true || event["document_context"].is_null()))
-        || (matches!(role, "modifier" | "delivery") && event["media"] == true)
+        || (matches!(role, "modifier" | "delivery" | "nala") && event["media"] == true)
     {
         return Ok(say(if role == "files" {
             "Attach a PDF to use File Processing."

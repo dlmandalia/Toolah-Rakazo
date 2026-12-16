@@ -121,12 +121,31 @@ def prepare(args, root, config_path):
         cfg = read(config_path)
         if args.sheet_url and args.sheet_url != cfg.get("sheetUrl"):
             raise RuntimeError("Use another data root for a different Sheet.")
+        if args.specialists_trial and not cfg.get("specialistsTrial"):
+            raise RuntimeError("Use a new data root for the specialist trial.")
+        if cfg.get("specialistsTrial") and args.delivery_chat:
+            if cfg.get("deliveryChat") and cfg["deliveryChat"] != args.delivery_chat:
+                raise RuntimeError("Use a new trial root for a different delivery group.")
+            if not cfg.get("deliveryChat"):
+                if not (args.delivery_sender and args.delivery_group and args.delivery_group_size >= 2
+                        and Path(args.allocation_template or "").is_file()):
+                    raise RuntimeError("Adding delivery needs the verified group, owner and allocation template.")
+                pin = root / "enrollment.json"
+                booked_group = read(pin)["chat"] if pin.is_file() else cfg.get("bookingChat")
+                if booked_group == args.delivery_chat:
+                    raise RuntimeError("Choose a separate approved group for trial delivery.")
+                cfg.update(deliveryChat=args.delivery_chat, deliverySender=args.delivery_sender,
+                           deliveryGroup=args.delivery_group, deliveryGroupSize=args.delivery_group_size,
+                           allocationTemplate=args.allocation_template)
+                write(config_path, cfg)
         return cfg
     if not args.sheet_url or not SHEET.fullmatch(args.sheet_url):
         raise RuntimeError("Supply a writable Google Sheets URL with --sheet-url.")
     suffix = secrets.token_hex(6)
     cfg = {"sheetUrl":args.sheet_url, "installationId":suffix,
-           "pgContainer":f"bbms-{PLATFORM.lower()}-{suffix}", "pgService":args.pg_service or existing_service(),
+           "pgContainer":f"bbms-{PLATFORM.lower()}-{suffix}",
+           "pgService":args.pg_service or (None if args.specialists_trial else existing_service()),
+           "specialistsTrial":args.specialists_trial,
            "codex":args.codex, "platformCli":args.platform_cli, "bookingAgent":args.booking_agent,
            "workspace":args.workspace, "loginFile":args.rakazo_login,
            "bookingChat":args.booking_chat,"bookingOwner":args.booking_owner,
@@ -159,6 +178,13 @@ def validate(cfg):
         raise RuntimeError("Invalid installation identity.")
     if not SHEET.fullmatch(cfg["sheetUrl"]):
         raise RuntimeError("Invalid Sheet URL.")
+    if cfg.get("specialistsTrial") and (PLATFORM != "Rakazo" or cfg.get("pgService") == "toolah-rakazo"):
+        raise RuntimeError("Use Toolah Rakazo and a separate trial PostgreSQL database.")
+    trial_sheet = PACKAGE / "TRIAL-SHEET.txt"
+    if trial_sheet.is_file():
+        allowed = trial_sheet.read_text(encoding="utf-8").strip()
+        if SHEET.fullmatch(cfg["sheetUrl"]).group(1) != allowed or cfg.get("pgService") == "toolah-rakazo":
+            raise RuntimeError("This package is restricted to the specialist trial Sheet and a separate database.")
     if not cfg.get("bookingAgent"):
         raise RuntimeError("Provide the authorized platform agent ID or name with --booking-agent.")
     if PLATFORM == "OpenBot":
@@ -210,6 +236,12 @@ def runtime(args, root, cfg):
         env["BULLION_ORCA_WORKSPACE"] = cfg["workspace"]
     if cfg.get("loginFile"):
         env["BULLION_RAKAZO_LOGIN"] = str(Path(cfg["loginFile"]).resolve())
+    sheet = SHEET.fullmatch(cfg["sheetUrl"]).group(1)
+    if args.action == "install" and cfg.get("specialistsTrial"):
+        write(where / "sheets.json", {PLATFORM:sheet})
+        write(where / "sheet-writer-settings.json",
+              {"codex":cfg.get("codex") or "codex", "group":"", "after":0})
+        command([executable(binaries,"bullion-sinks"),"initialize-trial-sheets"],env=env,timeout=180)
     sql = database(cfg, env, verify=args.action == "verify")
     identity = cfg["installationId"]
     schema = (PACKAGE / "schema.sql").read_text(encoding="utf-8").strip().removeprefix("BEGIN;").removesuffix("COMMIT;")
@@ -238,12 +270,16 @@ COMMIT;
 """
     if args.action != "verify":
         command([*sql, "-Xq", "-v", "ON_ERROR_STOP=1"], input=setup_sql.encode(), env=env, stdout=subprocess.DEVNULL)
-    sheet = SHEET.fullmatch(cfg["sheetUrl"]).group(1)
     if args.action == "install":
         write(where / "sheets.json", {PLATFORM:sheet})
         write(where / "sheet-writer-settings.json",
               {"codex":cfg.get("codex") or "codex", "group":cfg.get("bookingChat") or "", "after":0})
-        command([executable(binaries, "bullion-sinks"), "initialize-sheets"], env=env, timeout=180)
+        if cfg.get("specialistsTrial"):
+            command([sys.executable, PACKAGE / "provision-rakazo-specialists.py", "--root", root],
+                    timeout=180)
+            cfg.update(read(root / "server.json"))
+        else:
+            command([executable(binaries, "bullion-sinks"), "initialize-sheets"], env=env, timeout=180)
         print(f"{SLUG} installed at {root}. PostgreSQL schema and Sheet tabs are ready.")
         return
     pin = root / "enrollment.json"
@@ -278,7 +314,7 @@ COMMIT;
     write(where / "sheets.json", {PLATFORM:sheet})
     write(where / "sheet-writer-settings.json", {"codex":cfg.get("codex") or "codex","group":scope["chat"],"after":0})
     write(where / "routes.json", {})
-    write(where / "delivery-groups.json", [])
+    write(where / "delivery-groups.json", [cfg["deliveryChat"]] if cfg.get("deliveryChat") else [])
     listener = [adapter,"-state-dir",state,"-pair","-test-chat",scope["chat"],"-router",executable(binaries,"bullion-router"),"-queue-path",state/"queue.db"]
     listener += ["-allow-group-members"] if cfg.get("allowGroupMembers") else ["-test-sender",scope["sender"]]
     if cfg.get("deliveryChat"):
@@ -290,6 +326,46 @@ COMMIT;
         write(adapter_config,{"Chat":cfg["deliveryChat"],"Senders":[cfg["deliverySender"]],"Storage":str(storage),"LinuxBinary":str(executable(binaries,"bullion-allocation")),"LinuxConfig":str(allocator),"Outbox":str(root/"training/sequential")})
         listener += ["-guha-trial",adapter_config,"-verify-private-group",cfg["deliveryGroup"],"-verify-group-size",str(cfg["deliveryGroupSize"])]
     workers = {name:[executable(binaries,name),"worker"] for name in ("bullion-native","bullion-sinks")}
+    if (root / "specialists.json").is_file():
+        specialists = read(root / "specialists.json")
+        required = ("files", "nala", "delivery", "modifier")
+        if (specialists.get("edition") != PLATFORM or specialists.get("sheet") != sheet
+                or any(not specialists.get(role) for role in required)
+                or len({specialists[role] for role in required} | {cfg["bookingAgent"]}) != 5):
+            raise RuntimeError("Specialist routing must match this edition, trial Sheet and separate agent IDs.")
+        role_service = {role:{PLATFORM:specialists[role]} for role in ("files","nala","delivery")}
+        role_service["booking"] = {PLATFORM:cfg["bookingAgent"]}
+        role_service["guha_booking_review"] = cfg.get("specialistsTrial") and not cfg.get("deliveryChat")
+        write(where / "role-service.json", role_service)
+        workers["bullion-specialists"] = [executable(binaries,"bullion-native"),"role-worker"]
+    modifier_source = args.modifier_source or cfg.get("modifierSource")
+    if args.modifier_only and not modifier_source:
+        raise RuntimeError("A Modifier-only trial needs --modifier-source.")
+    if args.modifier_only:
+        env["BULLION_MODIFIER_ONLY"] = "1"
+        env["BULLION_MODIFIER_EDITION"] = "Okra" if PLATFORM == "Orca" else PLATFORM
+    if modifier_source:
+        source = Path(modifier_source).expanduser().resolve(strict=True)
+        if source == root or root.is_relative_to(source) or source.is_relative_to(root):
+            raise RuntimeError("Keep the Modifier source checkout separate from the runtime.")
+        base = subprocess.check_output(
+            ["git", "-C", source, "rev-parse", "HEAD"], text=True, timeout=15
+        ).strip()
+        source_edition = subprocess.check_output(
+            ["git", "-C", source, "show", f"{base}:platform.txt"], text=True, timeout=15
+        ).strip()
+        if source_edition != PLATFORM:
+            raise RuntimeError("The Modifier source checkout belongs to a different edition.")
+        runner = args.modifier_runner or cfg.get("modifierRunner") or ("wsl" if WINDOWS else "native")
+        if cfg.get("modifierSource") != str(source) or cfg.get("modifierRunner") != runner:
+            cfg.update(modifierSource=str(source), modifierRunner=runner)
+            write(root / "server.json", cfg)
+        write(where / "modifier-worker.json", {
+            "source":str(source), "base":base, "platform":PLATFORM,
+            "workspaces":str(root.with_name(root.name + "-modifier-checkouts")),
+            "runner":runner,
+        })
+        workers["modifier"] = [sys.executable, PACKAGE / "modifier/worker.py", "--runtime", where]
     workers["whatsapp"] = listener
     children = {}
     restarts = {name:0 for name in workers}
@@ -338,16 +414,22 @@ COMMIT;
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action",choices=["install","start","verify"])
+    ap.add_argument("action",choices=["install","start","up","verify"])
     default_root = Path(os.environ.get("LOCALAPPDATA",Path.home())) if WINDOWS else Path.home()/".local/state"
     ap.add_argument("--root",type=Path,default=default_root/SLUG)
     for key in ("sheet-url","pg-service","platform-cli","booking-agent","workspace","rakazo-login","booking-chat","booking-owner","delivery-chat","delivery-sender","delivery-group","allocation-template"):
         ap.add_argument("--"+key)
     ap.add_argument("--delivery-group-size",type=int,default=2)
+    ap.add_argument("--modifier-source", help="separate local Git checkout for this edition's Modifier")
+    ap.add_argument("--modifier-runner", choices=["wsl","native"], help="Rust test toolchain for Modifier")
+    ap.add_argument("--modifier-only", action="store_true", help="listen only for Modifier messages in the approved group")
+    ap.add_argument("--specialists-trial", action="store_true", help="provision all five Rakazo profiles in a separate trial")
     ap.add_argument("--codex",default="codex")
     ap.add_argument("--allow-group-members",action="store_true")
     ap.add_argument("--build",action="store_true")
     args = ap.parse_args()
+    if args.specialists_trial and PLATFORM != "Rakazo":
+        ap.error("--specialists-trial is available only for Toolah Rakazo")
     root = args.root.expanduser().resolve()
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     path = root / "server.json"
@@ -379,6 +461,11 @@ def main():
                     write(path,cfg)
             else:
                 write(path,cfg)
+        if args.action == "up":
+            args.action = "install"
+            runtime(args,root,cfg)
+            args.action = "start"
+            args.build = False
         runtime(args,root,cfg)
 
 

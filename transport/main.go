@@ -218,6 +218,12 @@ func run() error {
 		if queue == nil || !conversation(m.Info.Chat.Server) || (!*dedicated && !deliveryChat && (!m.Info.IsGroup || m.Info.Chat.String() != *chat || (!*allowGroup && m.Info.Sender.String() != *user))) {
 			return
 		}
+		if os.Getenv("BULLION_MODIFIER_ONLY") == "1" {
+			prefix, _, ok := strings.Cut(txt, ":")
+			if !ok || (prefix != "Modifier" && !strings.EqualFold(prefix, "Modifier "+os.Getenv("BULLION_MODIFIER_EDITION"))) {
+				return
+			}
+		}
 		media := false
 		if txt == "" {
 			switch {

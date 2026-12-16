@@ -1,5 +1,7 @@
 # Install this edition with Antigravity or another AI agent
 
+**For an Antigravity install request from this GitHub URL, follow [the specialist trial install and WhatsApp test guide](SPECIALIST-TRIAL.md).** Create all five profiles, use a new Sheet and database, and report actual WhatsApp results.
+
 Give the AI this repository URL. It must access the private repository with an authorized GitHub login. Use the latest prerelease for **this repository** and pick the Windows x64 or Linux x64 archive. Verify its accompanying SHA-256 file before extracting. Use the prebuilt archive on a new server.
 
 ## What the installer needs
@@ -32,4 +34,4 @@ Run verification after the first approved booking. Keep the start terminal visib
 
 Run a safe native prompt in the selected platform before enabling live bookings. Verify the actual WhatsApp reply, the PostgreSQL booking and the Google Sheet row with an approved test trade. Keep the three editions in distinct data roots, use different Sheets and databases, and pair each installation directly.
 
-See the README for the explicit platform overrides and optional Guha delivery settings. Booking can be installed before delivery or contact synchronization is configured. The WhatsApp Modifier workflow requires its own live approval test before release.
+See the README for the explicit platform overrides and optional Guha delivery settings. Booking can be installed before delivery or contact synchronization is configured. This private Rakazo prerelease is for the live Modifier acceptance trial.

@@ -1,5 +1,7 @@
 # AI installation instructions
 
+**For an Antigravity install request from this GitHub URL, follow [the specialist trial install and WhatsApp test guide](SPECIALIST-TRIAL.md).** Create all five profiles, use a new Sheet and database, and report actual WhatsApp results.
+
 For a server install from this URL, follow [Install this edition with an AI](INSTALL-WITH-AI.md) before asking for provider IDs or credentials.
 
 Read [README.md](README.md) first. `platform.txt` selects this product. Work on the destination host. Use this repository only for that edition.
