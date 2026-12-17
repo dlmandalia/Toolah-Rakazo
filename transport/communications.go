@@ -25,6 +25,11 @@ type communications struct {
 	BlockedSenders    []string `json:"blockedSenders"`
 	BlockedTerms      []string `json:"blockedTerms"`
 	BlockedReplyTerms []string `json:"blockedReplyTerms"`
+	BookingOperators  []string `json:"bookingOperators"`
+	Delivery          *struct {
+		Chat      string   `json:"chat"`
+		Operators []string `json:"operators"`
+	} `json:"delivery"`
 }
 
 func readCommunications(path string) (communications, error) {

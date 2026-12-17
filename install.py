@@ -142,6 +142,31 @@ def configure_communications(root):
     return policy
 
 
+def business_access(policy, sheet_operators, sheet_delivery):
+    def numbers(values):
+        if (not isinstance(values, list) or len(values) > 500
+                or any(not isinstance(x, str) or not re.fullmatch(r"[1-9][0-9]{7,14}", x) for x in values)
+                or len(set(values)) != len(values)):
+            raise ValueError("Operator numbers must be distinct international phone numbers.")
+        return [x + "@s.whatsapp.net" for x in values]
+
+    configured = policy.get("bookingOperators")
+    operators = sheet_operators if configured is None else numbers(configured)
+    delivery = policy.get("delivery")
+    if delivery is None:
+        if configured is not None and set(sheet_delivery["senders"]) - set(operators):
+            raise ValueError("Include the Sheet delivery operators in bookingOperators or set delivery explicitly.")
+        return operators, sheet_delivery
+    if (not isinstance(delivery, dict) or delivery.keys() != {"chat", "operators"}
+            or not isinstance(delivery["chat"], str)
+            or (delivery["chat"] and not re.fullmatch(r"[0-9]{8,25}@g\.us", delivery["chat"]))):
+        raise ValueError("Set delivery to a group JID and operators, or clear both to disable it.")
+    senders = numbers(delivery["operators"])
+    if bool(delivery["chat"]) != bool(senders):
+        raise ValueError("Configure both the delivery group and its operator numbers.")
+    return sorted(set(operators) | set(senders)), {"chat":delivery["chat"], "senders":senders}
+
+
 def configure_bot_number(args, cfg):
     number = args.bot_number if args.bot_number is not None else cfg.get("botNumber")
     if not isinstance(number, str) or not re.fullmatch(r"\+?[1-9][0-9]{7,14}", number):
@@ -252,7 +277,11 @@ def production_runtime(args, where, state, binaries, env, sql, cfg, sheet):
     listener = [executable(binaries,"bullion-whatsapp"), "-state-dir", state, "-pair", "-dedicated",
                 "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db",
                 "-bot-number", cfg["botNumber"], "-communications", where.parent / "communications/policy.json"]
-    access = read(where / "delivery-access.json")
+    operator_file = where / "production-operators.json"
+    policy = read(where.parent / "communications/policy.json")
+    operators, access = business_access(
+        policy, read(operator_file), read(where / "delivery-access.json"))
+    write(operator_file, operators)
     if access["chat"]:
         storage = where.parent / "guha"
         storage.mkdir(exist_ok=True)

@@ -7,5 +7,7 @@
   "allowedSenders": [],
   "blockedSenders": [],
   "blockedTerms": [],
-  "blockedReplyTerms": []
+  "blockedReplyTerms": [],
+  "bookingOperators": null,
+  "delivery": null
 }

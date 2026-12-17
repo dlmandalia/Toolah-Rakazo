@@ -93,8 +93,10 @@ func run() error {
 	stateDir := flag.String("state-dir", dir, "WhatsApp session directory")
 	queuePath := flag.String("queue-path", "", "separate outbox database for a scoped trial")
 	suffix := ""
-	if runtime.GOOS == "windows" { suffix = ".exe" }
-	engine := flag.String("engine", filepath.Join(filepath.Dir(exe), "bullion-demo" + suffix), "Rust executable")
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	engine := flag.String("engine", filepath.Join(filepath.Dir(exe), "bullion-demo"+suffix), "Rust executable")
 	router := flag.String("router", "", "absolute path to the shared three-platform router")
 	dedicated := flag.Bool("dedicated", false, "respond to incoming messages in all direct and group chats")
 	pair := flag.Bool("pair", false, "pair dedicated test number locally")
@@ -108,13 +110,15 @@ func run() error {
 	guhaConfig := flag.String("guha-trial", "", "owner-scoped local allocation trial configuration")
 	discover := flag.Bool("identify-test", false, "print chat and sender locally only for exact BULLION TEST IDENTIFY messages")
 	enroll := flag.String("enroll", "", "save one approved test group and sender to this absolute path")
-    expectedBot := flag.String("bot-number", "", "international number of the dedicated bot phone")
-    policyFile := flag.String("communications", "", "absolute production communications policy path")
-    flag.Parse()
-    if *expectedBot != "" && !botPhone.MatchString(*expectedBot) { return fmt.Errorf("invalid bot number") }
-    if *policyFile != "" && (!filepath.IsAbs(*policyFile) || *expectedBot == "") {
-        return fmt.Errorf("communications policy requires an absolute path and the dedicated bot number")
-    }
+	expectedBot := flag.String("bot-number", "", "international number of the dedicated bot phone")
+	policyFile := flag.String("communications", "", "absolute production communications policy path")
+	flag.Parse()
+	if *expectedBot != "" && !botPhone.MatchString(*expectedBot) {
+		return fmt.Errorf("invalid bot number")
+	}
+	if *policyFile != "" && (!filepath.IsAbs(*policyFile) || *expectedBot == "") {
+		return fmt.Errorf("communications policy requires an absolute path and the dedicated bot number")
+	}
 	if !*dedicated || !filepath.IsAbs(*stateDir) || *allowGroup || *enroll != "" || *privateGroup != "" {
 		return fmt.Errorf("production needs a dedicated number and an absolute session directory")
 	}
@@ -167,10 +171,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-    if dev.ID != nil {
-        if err := verifyBotPhone(*expectedBot, dev.GetJID()); err != nil { return err }
-    }
-    cli := whatsmeow.NewClient(dev, nil)
+	if dev.ID != nil {
+		if err := verifyBotPhone(*expectedBot, dev.GetJID()); err != nil {
+			return err
+		}
+	}
+	cli := whatsmeow.NewClient(dev, nil)
 	defer cli.Disconnect()
 	if *listGroups {
 		if dev.ID == nil {
@@ -294,17 +300,17 @@ func run() error {
 			e.ID = "wa-" + m.Info.Chat.String() + "-" + m.Info.ID
 		}
 		// Keep WhatsApp send/quote routing on the original sender JID but prefer
-        // the verified phone JID for registered booking permission checks.
-        if *dedicated {
-            phone := m.Info.Sender.ToNonAD()
-            if phone.Server != "s.whatsapp.net" && m.Info.SenderAlt.Server == "s.whatsapp.net" {
-                phone = m.Info.SenderAlt.ToNonAD()
-            }
-            if !phone.IsEmpty() {
-                e.Sender = phone.String()
-            }
-        }
-        if deliveryChat && guha.Chat != *chat && !guha.accepts(e) {
+		// the verified phone JID for registered booking permission checks.
+		if *dedicated {
+			phone := m.Info.Sender.ToNonAD()
+			if phone.Server != "s.whatsapp.net" && m.Info.SenderAlt.Server == "s.whatsapp.net" {
+				phone = m.Info.SenderAlt.ToNonAD()
+			}
+			if !phone.IsEmpty() {
+				e.Sender = phone.String()
+			}
+		}
+		if deliveryChat && guha.Chat != *chat && !guha.accepts(e) && *policyFile == "" {
 			return
 		}
 		e.GuhaDelivery = guha.accepts(e)
@@ -318,11 +324,11 @@ func run() error {
 			e.QuotedID = "wa-" + chatJID + "-" + quote
 		}
 		var docErr error
-        if verifyBotPhone(*expectedBot, dev.GetJID()) != nil ||
-            !allowedByCommunications(*policyFile, e.ChatJID, e.Sender, e.Text) {
-            return
-        }
-        if doc != nil && guha.accepts(e) && strings.EqualFold(filepath.Ext(doc.GetFileName()), ".pdf") {
+		if verifyBotPhone(*expectedBot, dev.GetJID()) != nil ||
+			!allowedByCommunications(*policyFile, e.ChatJID, e.Sender, e.Text) {
+			return
+		}
+		if doc != nil && guha.accepts(e) && strings.EqualFold(filepath.Ext(doc.GetFileName()), ".pdf") {
 			e.TrialPDF, docErr = guha.capture(e, doc.GetFileLength(), func(file whatsmeow.File) error {
 				docCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 				defer stop()
@@ -376,14 +382,16 @@ func run() error {
 	} else if err = cli.Connect(); err != nil {
 		return err
 	}
-    if err := verifyBotPhone(*expectedBot, dev.GetJID()); err != nil { return err }
-    if *policyFile != "" {
-        if _, err := readCommunications(*policyFile); err != nil {
-            return fmt.Errorf("communications policy: %w", err)
-        }
-    }
-    if *privateGroup != "" {
-        verifyChat := *chat
+	if err := verifyBotPhone(*expectedBot, dev.GetJID()); err != nil {
+		return err
+	}
+	if *policyFile != "" {
+		if _, err := readCommunications(*policyFile); err != nil {
+			return fmt.Errorf("communications policy: %w", err)
+		}
+	}
+	if *privateGroup != "" {
+		verifyChat := *chat
 		if guha != nil {
 			verifyChat = guha.Chat
 		}
@@ -409,19 +417,19 @@ func run() error {
 		if guha != nil && guha.Chat != *chat {
 			queueChat = ""
 		}
-        processQueued := func(e envelope) (string, error) {
-            if !allowedByCommunications(*policyFile, e.ChatJID, e.Sender, e.Text) {
-                return "", nil
-            }
+		processQueued := func(e envelope) (string, error) {
+			if !allowedByCommunications(*policyFile, e.ChatJID, e.Sender, e.Text) {
+				return "", nil
+			}
 			if guha.accepts(e) && !strings.HasPrefix(e.Text, "Guha review:") {
 				return guha.process(ctx, e)
 			}
 			return process(*engine, ledger, *router, e)
 		}
-        sendQueued := func(item job, stage string) error {
-            if !allowedReplyByCommunications(*policyFile, item.Chat, item.Body.Sender, item.Body.Text, item.Action.Text) {
-                return nil
-            }
+		sendQueued := func(item job, stage string) error {
+			if !allowedReplyByCommunications(*policyFile, item.Chat, item.Body.Sender, item.Body.Text, item.Action.Text) {
+				return nil
+			}
 			if stage == "reply" && guha.accepts(item.Body) &&
 				(strings.HasPrefix(item.Action.Text, "guha-xlsx:") || strings.HasPrefix(item.Action.Text, "guha-proforma:")) {
 				return guha.send(ctx, cli, item)
