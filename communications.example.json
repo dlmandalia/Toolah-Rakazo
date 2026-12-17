@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "directMessages": true,
+  "groupMode": "all",
+  "allowedGroups": [],
+  "blockedGroups": [],
+  "allowedSenders": [],
+  "blockedSenders": [],
+  "blockedTerms": [],
+  "blockedReplyTerms": []
+}

@@ -134,6 +134,21 @@ def prepare(args, root, config_path):
     return cfg
 
 
+def configure_communications(root):
+    policy = root / "communications" / "policy.json"
+    policy.parent.mkdir(mode=0o700, exist_ok=True)
+    if not policy.exists():
+        write(policy, read(PACKAGE / "communications.example.json"))
+    return policy
+
+
+def configure_bot_number(args, cfg):
+    number = args.bot_number if args.bot_number is not None else cfg.get("botNumber")
+    if not isinstance(number, str) or not re.fullmatch(r"\+?[1-9][0-9]{7,14}", number):
+        raise ValueError("Supply the bot phone's international number with --bot-number, or set botNumber in server.json. This is the phone that scans the QR.")
+    cfg["botNumber"] = number.removeprefix("+")
+
+
 def validate(cfg):
     if not cfg.get("production") or cfg["edition"] != PLATFORM:
         raise RuntimeError("Use the production data directory for this edition.")
@@ -230,12 +245,13 @@ def production_runtime(args, where, state, binaries, env, sql, cfg, sheet):
         env.update(BULLION_RAKAZO_LOGIN=str(login), BULLION_RAKAZO_BOT=agents["booking"])
         write(where / "role-service.json", {
             "production":True,
-            **{role:{PLATFORM:agent} for role,agent in agents.items() if role != "modifier"},
+            **{role:{PLATFORM:agent} for role,agent in agents.items() if role not in ("modifier", "communications")},
         })
     else:
         write(where / "role-service.json", None)
     listener = [executable(binaries,"bullion-whatsapp"), "-state-dir", state, "-pair", "-dedicated",
-                "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db"]
+                "-router", executable(binaries,"bullion-router"), "-queue-path", state/"queue.db",
+                "-bot-number", cfg["botNumber"], "-communications", where.parent / "communications/policy.json"]
     access = read(where / "delivery-access.json")
     if access["chat"]:
         storage = where.parent / "guha"
@@ -312,6 +328,7 @@ def main():
     default_root = Path(os.environ.get("LOCALAPPDATA",Path.home())) if WINDOWS else Path.home()/".local/state"
     ap.add_argument("--root",type=Path,default=default_root/(SLUG+"-Live"))
     ap.add_argument("--sheet-url")
+    ap.add_argument("--bot-number", help="international mobile number of the phone that scans the QR")
     ap.add_argument("--pg-service")
     ap.add_argument("--rakazo-login", help="private host-local login file for an existing Rakazo service")
     ap.add_argument("--allocation-template", help="approved local blank allocation workbook")
@@ -335,10 +352,15 @@ def main():
             lock.bind(("127.0.0.1",lock_port))
         except OSError as error:
             raise RuntimeError("Another operation is active for this data root.") from error
+        if not path.exists() and args.action != "list-groups":
+            configure_bot_number(args, {})
         cfg = prepare(args,root,path)
+        configure_bot_number(args, cfg)
+        configure_communications(root)
+        write(path, cfg)
         if args.action == "list-groups":
             command([executable(PACKAGE / "bin","bullion-whatsapp"), "-state-dir", root / "whatsapp",
-                     "-dedicated", "-list-groups"], timeout=45)
+                     "-dedicated", "-bot-number", cfg["botNumber"], "-list-groups"], timeout=45)
             return
         if args.allocation_template:
             template = Path(args.allocation_template).expanduser().resolve(strict=True)
@@ -348,14 +370,15 @@ def main():
             write(path, cfg)
         if args.rakazo_login:
             cfg["loginFile"] = str(Path(args.rakazo_login).expanduser().resolve(strict=True))
-        if args.action == "provision-agents" or args.rakazo_login:
+        if (args.action == "provision-agents" or args.rakazo_login or
+                (args.action in ("install", "start", "up") and not cfg.get("agents", {}).get("communications"))):
             if PLATFORM != "Rakazo":
                 raise RuntimeError("Native production provisioning is available for Rakazo.")
             from setup_platform import provision
             provision(PLATFORM, root, cfg, PACKAGE, write)
             write(path,cfg)
             if args.action == "provision-agents":
-                print("Five native Rakazo profiles are ready. Modifier is available in Rakazo.")
+                print("Six native Rakazo profiles are ready. Modifier is available in Rakazo.")
                 return
         if args.action == "up":
             args.action = "install"

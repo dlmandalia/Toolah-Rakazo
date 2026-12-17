@@ -1,6 +1,6 @@
 # Toolah Rakazo production
 
-Rakazo provisions five independent profiles for this installation. Sugriva handles booking, pricing and reports. Guha allocates verified packing-list stock against existing bookings and sends the allocation workbook. File Processing reads PDFs and sends structured evidence for review. Nala drafts business rules. Open Modifier directly in Rakazo for software changes and approvals.
+Rakazo provisions six independent profiles for this installation. Sugriva handles booking, pricing and reports. Guha allocates verified packing-list stock against existing bookings and sends the allocation workbook. File Processing reads PDFs and sends structured evidence for review. Nala drafts business rules. Open Modifier directly in Rakazo for software changes and approvals.
 
 ## Give this GitHub URL to Antigravity
 
@@ -14,9 +14,21 @@ Use the latest stable release archive for Windows x64 or Linux x64. Verify its S
 
 ### First installation
 
-Supply the writable production Sheet URL. Run `python install.py provision-agents --root "LIVE_RUNTIME" --sheet-url "SHEET_URL"` and then `python install.py up --root "LIVE_RUNTIME"`. On a host with native PostgreSQL, supply its dedicated `--pg-service` when initializing the runtime. Scan the WhatsApp QR on the dedicated bot phone once. Configure host startup under that same Windows user or Linux service account.
+Supply the writable production Sheet URL. Run `python install.py provision-agents --root "LIVE_RUNTIME" --sheet-url "SHEET_URL" --bot-number "+COUNTRY_CODE_AND_NUMBER"` and then `python install.py up --root "LIVE_RUNTIME"`. On a host with native PostgreSQL, supply its dedicated `--pg-service` when initializing the runtime. Scan the WhatsApp QR on the dedicated bot phone once. Configure host startup under that same Windows user or Linux service account.
 
 Modifier runs in Rakazo's native chat. Give that profile a separate development checkout and Rust toolchain in its Rakazo computer when enabling edits. Keep live runtime files and credentials out of that computer. Review and approve changes in the native chat, then make a separate deployment decision.
+
+## Installation and Communications Settings
+
+Supply the writable Sheet URL and the bot phone's international number with country code. On that phone, scan the WhatsApp QR. The bot phone is the account that receives and sends messages. The authorized operator numbers in **Booking parties** are the people who can submit trades.
+
+```text
+python install.py up --sheet-url "SHEET_URL" --bot-number "+COUNTRY_CODE_AND_NUMBER"
+```
+
+The installation stores `sheetUrl`, `botNumber`, and its other settings in `server.json` in the runtime directory. Stop the service before editing this file. Keep the existing Sheet and database together when upgrading a live installation. When moving to a different bot phone, prepare a separate installation and pair the intended phone. The listener rejects a linked session whose number differs from `botNumber`.
+
+Open the sixth native bot, **Communications Settings**, to review or change `communications/policy.json`. Authorize its file tool to access the installation's communications directory only. If the native platform runs on another host, make this directory available to that board through the platform's approved file access. The admin can also edit the same file directly using [the example](communications.example.json). Rules take effect on the next message without restarting. Inbound and outbound filtering does not grant booking permissions. See [Communications Settings](Communications.md) for supported rules.
 
 ## Business access and delivery
 

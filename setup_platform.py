@@ -270,11 +270,14 @@ def setup_rakazo(root, cfg, brief, write):
             ("files", "File Processing", "File-Processing.md"),
             ("nala", "Nala · Rules and Skills", "Nala.md"),
             ("modifier", "Modifier", "Modifier.md"),
+            ("communications", "Communications Settings", "Communications.md"),
         ):
-            ids[role] = ensure_bot(f"{label} · Live {cfg['installationId']}",
-                                   (Path(__file__).parent / filename).read_text(encoding="utf-8-sig").strip())
+            instructions = (Path(__file__).parent / filename).read_text(encoding="utf-8-sig").strip()
+            if role == "communications":
+                instructions += "\n\nAssigned policy: " + str(root / "communications/policy.json")
+            ids[role] = ensure_bot(f"{label} · Live {cfg['installationId']}", instructions)
         if len(set(ids.values())) != len(ids):
-            raise RuntimeError("Rakazo did not assign five distinct agent profiles.")
+            raise RuntimeError("Rakazo did not assign six distinct agent profiles.")
         cfg["agents"] = ids
     return booking
 
